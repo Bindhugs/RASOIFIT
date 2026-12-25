@@ -1,7 +1,15 @@
-# Landing page food photography
+# Food illustration and photography sources
 
-The current hero uses one locally cropped photograph of a full ceramic fruit
-bowl. No external image service is used at runtime.
+The current food bowl illustrations are original project assets stored locally.
+They were created for RASOIFIT and do not use external artwork or image services.
+
+| Asset | Source |
+| --- | --- |
+| `vegetarian-bowl-illustration.svg` | Original RASOIFIT vector illustration |
+| `non-vegetarian-bowl-illustration.svg` | Original RASOIFIT vector illustration |
+
+Previously used photography remains in this folder and is documented below;
+the current landing page and theme controls do not use those photos.
 
 | Asset | Pexels photo |
 | --- | --- |
@@ -20,3 +28,12 @@ longer used on the landing page. Their original sources were:
 | `orange.webp` | [7156052](https://images.pexels.com/photos/7156052/pexels-photo-7156052.jpeg) |
 | `grapes.webp` | [3987260](https://images.pexels.com/photos/3987260/pexels-photo-3987260.jpeg) |
 | `greens.webp` | [38571502](https://images.pexels.com/photos/38571502/pexels-photo-38571502.jpeg) |
+
+## Food preference hero bowls
+
+| Asset | Source | Creator | License |
+| --- | --- | --- | --- |
+| `vegetarian-bowl-hero.jpg` | [Healthy Vegan Buddha Bowl](https://www.flickr.com/photos/188303370@N04/49859044118) | FitTasteTic | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+| `non-vegetarian-bowl-hero.jpg` | [Kiji Don (Teriyaki Chicken & Rice Bowl)](https://www.flickr.com/photos/25368895@N00/15568930) | ayustety | [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/) |
+
+Both images are stored locally and used without modifying the source files.

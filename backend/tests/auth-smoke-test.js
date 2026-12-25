@@ -1,10 +1,11 @@
+import "./test-env-guard.js";
 import db from "../database/db.js";
 import crypto from "node:crypto";
 
 const email = `test-${crypto.randomUUID()}@example.com`;
 const password = `TestPass@12345`;
 
-const baseUrl = "http://localhost:3000/api/auth";
+const baseUrl = `${process.env.RASOIFIT_TEST_API_BASE_URL}/auth`;
 
 async function testAuthentication() {
   let userId;

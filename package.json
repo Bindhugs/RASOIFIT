@@ -8,7 +8,7 @@
     "server": "node backend/server.js",
     "build": "vite build",
     "lint": "eslint .",
-    "test:backend": "node backend/tests/auth-smoke-test.js && node backend/tests/profile-smoke-test.js && node backend/tests/app-smoke-test.js",
+    "test:backend": "node backend/tests/run-backend-tests.js",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -17,7 +17,9 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
+    "nodemailer": "^10.6.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

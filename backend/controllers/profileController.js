@@ -1,5 +1,7 @@
 import db from "../database/db.js";
 
+const GLOBAL_DIETARY_TYPES = new Set(["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"]);
+
 // Get logged-in user's profile
 export function getProfile(req, res) {
   try {
@@ -44,6 +46,39 @@ export function getProfile(req, res) {
     return res.status(500).json({
       success: false,
       message: "Unable to retrieve profile.",
+    });
+  }
+}
+
+export function updateDietaryType(req, res) {
+  try {
+    const { dietaryType } = req.body || {};
+    if (!GLOBAL_DIETARY_TYPES.has(dietaryType)) {
+      return res.status(400).json({
+        success: false,
+        message: "Choose Vegetarian, Non-vegetarian, Vegan, or Eggetarian.",
+      });
+    }
+
+    const result = db.prepare(`
+      UPDATE user_profiles
+      SET dietary_type = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE user_id = ?
+    `).run(dietaryType, req.user.id);
+
+    if (!result.changes) {
+      return res.status(404).json({
+        success: false,
+        message: "Profile not found. Please create your profile first.",
+      });
+    }
+
+    return res.json({ success: true, dietaryType });
+  } catch (error) {
+    console.error("Update dietary type error:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Unable to update dietary type.",
     });
   }
 }
@@ -177,11 +212,11 @@ export function saveProfile(req, res) {
         req.user.id,
         displayName.trim(),
         age,
-        dietaryType,
+        dietaryType.trim(),
         savedLivingArrangement,
         savedLivingMode,
         monthlyBudget,
-        healthGoal
+        healthGoal.trim()
       );
 
       db.prepare(
@@ -243,6 +278,8 @@ export function saveProfile(req, res) {
             insertMember.run(req.user.id, ...values);
           }
         }
+      } else {
+        db.prepare("DELETE FROM family_members WHERE user_id = ?").run(req.user.id);
       }
     });
 

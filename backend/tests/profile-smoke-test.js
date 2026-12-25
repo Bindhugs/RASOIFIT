@@ -1,6 +1,8 @@
+import "./test-env-guard.js";
 import { randomUUID } from "node:crypto";
 import db from "../database/db.js";
 
+const apiBaseUrl = process.env.RASOIFIT_TEST_API_BASE_URL;
 const email = `profile-test-${randomUUID()}@example.com`;
 const password = "TestPass@12345";
 
@@ -9,7 +11,7 @@ let userId;
 async function runTests() {
   try {
     // Test 1: Profile access without login
-    const unauthorized = await fetch("http://localhost:3000/api/profile");
+    const unauthorized = await fetch(`${apiBaseUrl}/profile`);
 
     if (unauthorized.status !== 401) {
       throw new Error("Unauthorized access test failed.");
@@ -17,9 +19,18 @@ async function runTests() {
 
     console.log("PASS: Profile access requires authentication");
 
+    const unauthorizedDietUpdate = await fetch(`${apiBaseUrl}/profile/dietary-type`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dietaryType: "Vegan" }),
+    });
+    if (unauthorizedDietUpdate.status !== 401) {
+      throw new Error("Unauthenticated dietary preference update was not rejected.");
+    }
+
     // Test 2: Register temporary user
     const registerResponse = await fetch(
-      "http://localhost:3000/api/auth/register",
+      `${apiBaseUrl}/auth/register`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -40,7 +51,7 @@ async function runTests() {
 
     // Test 3: Save profile
     const saveResponse = await fetch(
-      "http://localhost:3000/api/profile",
+      `${apiBaseUrl}/profile`,
       {
         method: "POST",
         headers: {
@@ -70,7 +81,7 @@ async function runTests() {
 
     // Test 4: Retrieve profile
     const getResponse = await fetch(
-      "http://localhost:3000/api/profile",
+      `${apiBaseUrl}/profile`,
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -92,7 +103,7 @@ async function runTests() {
     console.log("PASS: Existing profile payload remains compatible");
 
     // Saving a profile without the legacy preferences field must preserve its existing data.
-    const saveWithoutPreferencesResponse = await fetch("http://localhost:3000/api/profile", {
+    const saveWithoutPreferencesResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -113,7 +124,7 @@ async function runTests() {
       throw new Error(saveWithoutPreferencesData.message);
     }
 
-    const preservedPreferences = await fetch("http://localhost:3000/api/profile", {
+    const preservedPreferences = await fetch(`${apiBaseUrl}/profile`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
     if (!preservedPreferences.profile.preferences.includes("High protein")) {
@@ -149,7 +160,7 @@ async function runTests() {
         },
       ],
     };
-    const familySaveResponse = await fetch("http://localhost:3000/api/profile", {
+    const familySaveResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -160,7 +171,7 @@ async function runTests() {
     const familySaveData = await familySaveResponse.json();
     if (!familySaveResponse.ok) throw new Error(familySaveData.message);
 
-    const familyResponse = await fetch("http://localhost:3000/api/app/family", {
+    const familyResponse = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const familyData = await familyResponse.json();
@@ -175,7 +186,7 @@ async function runTests() {
       throw new Error("Independent family detail persistence test failed.");
     }
 
-    const invalidFamilyApiResponse = await fetch("http://localhost:3000/api/app/family", {
+    const invalidFamilyApiResponse = await fetch(`${apiBaseUrl}/app/family`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -192,7 +203,7 @@ async function runTests() {
       throw new Error("Family endpoint accepted a member without a required age.");
     }
 
-    const familyApiAddResponse = await fetch("http://localhost:3000/api/app/family", {
+    const familyApiAddResponse = await fetch(`${apiBaseUrl}/app/family`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -207,7 +218,7 @@ async function runTests() {
       }),
     });
     if (!familyApiAddResponse.ok) throw new Error("Family endpoint could not save valid member details.");
-    const familyApiList = await fetch("http://localhost:3000/api/app/family", {
+    const familyApiList = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
     const familyApiMember = familyApiList.members.find(member => member.name === "Family API Test");
@@ -219,12 +230,12 @@ async function runTests() {
     ) {
       throw new Error("Family endpoint did not preserve member-specific details.");
     }
-    await fetch(`http://localhost:3000/api/app/family/${familyApiMember.id}`, {
+    await fetch(`${apiBaseUrl}/app/family/${familyApiMember.id}`, {
       method: "DELETE",
       headers: { Authorization: `Bearer ${token}` },
     });
 
-    const singleModeSaveResponse = await fetch("http://localhost:3000/api/profile", {
+    const singleModeSaveResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -237,19 +248,19 @@ async function runTests() {
       }),
     });
     const singleModeSaveData = await singleModeSaveResponse.json();
-    const preservedFamilyResponse = await fetch("http://localhost:3000/api/app/family", {
+    const clearedFamilyResponse = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const preservedFamilyData = await preservedFamilyResponse.json();
+    const clearedFamilyData = await clearedFamilyResponse.json();
     if (
       !singleModeSaveResponse.ok ||
-      !preservedFamilyResponse.ok ||
-      preservedFamilyData.members.length !== 2
+      !clearedFamilyResponse.ok ||
+      clearedFamilyData.members.length !== 0
     ) {
-      throw new Error(singleModeSaveData.message || "Single mode removed saved family details.");
+      throw new Error(singleModeSaveData.message || "Switching to single mode did not clear stale family details.");
     }
 
-    const familyAgainResponse = await fetch("http://localhost:3000/api/profile", {
+    const familyAgainResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -258,7 +269,6 @@ async function runTests() {
       body: JSON.stringify({
         ...familyProfile,
         familyMembers: familyData.members.map(member => ({
-          id: member.id,
           name: member.name,
           age: member.age,
           dietaryType: member.dietary_type,
@@ -271,8 +281,11 @@ async function runTests() {
       const familyAgainData = await familyAgainResponse.json();
       throw new Error(familyAgainData.message);
     }
+    const familyAgainMembers = await fetch(`${apiBaseUrl}/app/family`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(response => response.json()).then(data => data.members);
 
-    const removeMemberResponse = await fetch("http://localhost:3000/api/profile", {
+    const removeMemberResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -281,23 +294,23 @@ async function runTests() {
       body: JSON.stringify({
         ...familyProfile,
         familyMembers: [{
-          id: familyData.members[0].id,
-          name: familyData.members[0].name,
-          age: familyData.members[0].age,
-          dietaryType: familyData.members[0].dietary_type,
-          allergies: familyData.members[0].allergies,
-          restrictions: familyData.members[0].restrictions,
+          id: familyAgainMembers[0].id,
+          name: familyAgainMembers[0].name,
+          age: familyAgainMembers[0].age,
+          dietaryType: familyAgainMembers[0].dietary_type,
+          allergies: familyAgainMembers[0].allergies,
+          restrictions: familyAgainMembers[0].restrictions,
         }],
       }),
     });
-    const removedMemberList = await fetch("http://localhost:3000/api/app/family", {
+    const removedMemberList = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
     if (!removeMemberResponse.ok || removedMemberList.members.length !== 1) {
       throw new Error("Removing a family member did not update saved details.");
     }
 
-    const restoreMembersResponse = await fetch("http://localhost:3000/api/profile", {
+    const restoreMembersResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -307,12 +320,12 @@ async function runTests() {
         ...familyProfile,
         familyMembers: [
           {
-            id: familyData.members[0].id,
-            name: familyData.members[0].name,
-            age: familyData.members[0].age,
-            dietaryType: familyData.members[0].dietary_type,
-            allergies: familyData.members[0].allergies,
-            restrictions: familyData.members[0].restrictions,
+            id: familyAgainMembers[0].id,
+            name: familyAgainMembers[0].name,
+            age: familyAgainMembers[0].age,
+            dietaryType: familyAgainMembers[0].dietary_type,
+            allergies: familyAgainMembers[0].allergies,
+            restrictions: familyAgainMembers[0].restrictions,
           },
           {
             name: familyData.members[1].name,
@@ -329,7 +342,47 @@ async function runTests() {
       throw new Error(restoreMembersData.message);
     }
 
-    const invalidFamilyResponse = await fetch("http://localhost:3000/api/profile", {
+    const invalidDietUpdate = await fetch(`${apiBaseUrl}/profile/dietary-type`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ dietaryType: "Jain" }),
+    });
+    if (invalidDietUpdate.status !== 400) {
+      throw new Error("Dietary preference endpoint accepted an unsupported value.");
+    }
+
+    const dietaryUpdate = await fetch(`${apiBaseUrl}/profile/dietary-type`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ dietaryType: "Vegan" }),
+    });
+    if (!dietaryUpdate.ok) {
+      const dietaryUpdateData = await dietaryUpdate.json();
+      throw new Error(dietaryUpdateData.message);
+    }
+
+    const profileAfterDietUpdate = await fetch(`${apiBaseUrl}/profile`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(response => response.json());
+    const familyAfterDietUpdate = await fetch(`${apiBaseUrl}/app/family`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(response => response.json());
+    if (
+      profileAfterDietUpdate.profile.dietary_type !== "Vegan" ||
+      !profileAfterDietUpdate.profile.allergies.includes("Peanuts") ||
+      !profileAfterDietUpdate.profile.preferences.includes("High protein") ||
+      familyAfterDietUpdate.members.length !== 2
+    ) {
+      throw new Error("Dietary preference update changed unrelated profile or family data.");
+    }
+
+    const invalidFamilyResponse = await fetch(`${apiBaseUrl}/profile`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -345,7 +398,7 @@ async function runTests() {
     }
 
     // Test 6: Family details remain available with a freshly issued login token
-    const loginResponse = await fetch("http://localhost:3000/api/auth/login", {
+    const loginResponse = await fetch(`${apiBaseUrl}/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email, password }),
@@ -354,23 +407,48 @@ async function runTests() {
     if (!loginResponse.ok) throw new Error(loginData.message);
     token = loginData.token;
 
-    const reloginFamilyResponse = await fetch("http://localhost:3000/api/app/family", {
+    const reloginFamilyResponse = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const reloginFamilyData = await reloginFamilyResponse.json();
-    const profileAfterRelogin = await fetch("http://localhost:3000/api/profile", {
+    const profileAfterRelogin = await fetch(`${apiBaseUrl}/profile`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
     if (
       !reloginFamilyResponse.ok ||
       reloginFamilyData.members.length !== 2 ||
       reloginFamilyData.members[1].name !== "Ravi Test" ||
-      profileAfterRelogin.profile.living_mode !== "Family mode"
+      profileAfterRelogin.profile.living_mode !== "Family mode" ||
+      profileAfterRelogin.profile.dietary_type !== "Vegan"
     ) {
-      throw new Error("Family details were not available after relogin.");
+      throw new Error("Saved family or dietary preference data was not available after relogin.");
+    }
+
+    const singleModeSave = await fetch(`${apiBaseUrl}/profile`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        ...familyProfile,
+        livingMode: "Single mode",
+      }),
+    });
+    if (!singleModeSave.ok) {
+      const singleModeData = await singleModeSave.json();
+      throw new Error(singleModeData.message);
+    }
+    const singleModeFamily = await fetch(`${apiBaseUrl}/app/family`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(response => response.json());
+    if (singleModeFamily.members.length !== 0) {
+      throw new Error("Switching to single mode did not remove stale family records.");
     }
 
     console.log("PASS: Family details remain separate after save and relogin");
+    console.log("PASS: Switching to single mode clears stale family records");
+    console.log("PASS: Global dietary preference saves without replacing profile or family data");
     console.log("\nAll profile tests passed!");
 
   } catch (error) {

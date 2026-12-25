@@ -22,16 +22,31 @@ export function clearSession() {
   localStorage.removeItem("rasoifit-user");
 }
 
+function getStoredLanguage() {
+  try {
+    const userId = JSON.parse(localStorage.getItem("rasoifit-user") || "null")?.id;
+    return userId ? localStorage.getItem(`rasoifit-language-${userId}`) || "en" : "en";
+  } catch {
+    return "en";
+  }
+}
+
 export async function api(path, options = {}) {
   const token = getToken();
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        "Accept-Language": getStoredLanguage(),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {}),
+      },
+    });
+  } catch {
+    throw new Error("Unable to reach the RASOIFIT API. Confirm the backend is running and try again.");
+  }
   if (response.status === 401 && token) {
     clearSession();
     window.dispatchEvent(new Event("rasoifit:unauthorized"));

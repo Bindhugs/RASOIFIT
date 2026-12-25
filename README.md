@@ -1,17 +1,37 @@
 # RASOIFIT 
 
-RASOIFIT is an AI-powered personalized nutrition and diet planning web application.
+RASOIFIT is a personalized nutrition and food-analysis web application for students and everyday users.
 
 It helps users create personalized diet plans based on their dietary preferences, health goals, allergies, available ingredients, and food choices.
 
 ## Features
 
-- User registration and login
-- Personalized user profiles
-- Dietary preferences and allergy management
-- Individual family member dietary details
-- Personalized nutrition and diet planning
-- Dashboard for tracking nutrition and progress
+- Registration, login, logout and JWT session persistence
+- Password reset with hashed, expiring, single-use tokens and rate limiting
+- Personalized profiles with dietary preferences, allergies, health goals and living mode
+- Separate family-member dietary information and restrictions
+- User-scoped kitchen inventory with add, edit and delete operations
+- Ingredient-aware Indian recipe recommendations with allergy and diet filtering
+- Meal budgets, preparation estimates, missing ingredients and nutritional estimates
+- Saved meal plans and meal-history tracking
+- Local nutrition lookup and alternative suggestions
+- Searchable healthy Indian food swaps filtered by profile preferences
+- Shopping list management
+- English, Kannada, Hindi and Tamil language support
+- Responsive landing page, dashboard and application layouts
+- Honest image-analysis limitation when no local vision model is configured
+
+## Main Limitations
+
+- Image recognition is **not active**. The upload endpoint validates the image and
+  returns HTTP 501 with an explicit limitation message; it does not generate
+  fabricated food or nutrient results.
+- Nutrition and recipe values use a local transparent sample dataset and should
+  be treated as estimates, not clinical measurements.
+- Password-reset email delivery requires SMTP configuration. Without valid SMTP
+  environment variables, reset requests return a configuration error and do not
+  claim that an email was sent.
+- The food assistant is a local rule-based assistant, not a medical or AI service.
 
 ## Tech Stack
 
@@ -54,13 +74,28 @@ npm install
 
 ### 3. Configure environment variables
 
-Create your local `.env` file:
+Create a local `.env` file from the example:
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and replace the placeholder JWT secret with a secure random secret.
+Set `JWT_SECRET` to a long, private random value. The backend also supports:
+
+| Variable | Purpose |
+|---|---|
+| `PORT` | Backend port; defaults to `3000` |
+| `APP_BASE_URL` | Frontend URL used in password-reset links |
+| `SMTP_HOST` | SMTP server hostname |
+| `SMTP_PORT` | SMTP server port |
+| `SMTP_SECURE` | `true` for implicit TLS, otherwise `false` |
+| `SMTP_USER` / `SMTP_PASS` | Optional SMTP credentials |
+| `MAIL_FROM` | Sender address |
+
+For local development, `APP_BASE_URL=http://localhost:5173` is allowed. Production
+password-reset links should use an HTTPS URL. A mail configuration is active only
+when the host, port, sender and application URL are valid and SMTP credentials are
+either both absent or both present.
 
 Do not upload your `.env` file to GitHub.
 
@@ -106,12 +141,20 @@ The database is initialized automatically by the backend when it starts.
 | `npm run lint` | Check code quality |
 | `npm run test:backend` | Run backend tests |
 
+Backend tests run serially against a fresh temporary SQLite database under the
+operating system's temporary directory. The test runner refuses to use the
+development database and removes only the temporary directory it created after
+closing test processes and database connections. Run the suite with
+`npm run test:backend`; individual test scripts intentionally require the
+runner-provided environment.
+
 ## Project Structure
 
 ```text
 RASOIFIT/
 ├── backend/
 │   ├── controllers/
+│   ├── algorithms/
 │   ├── database/
 │   ├── middleware/
 │   ├── routes/
@@ -119,11 +162,30 @@ RASOIFIT/
 │   └── tests/
 ├── public/
 ├── src/
+│   ├── assets/
+│   └── services/
 ├── .env.example
 ├── package.json
 └── README.md
 ```
 
-## Development
+## Image Analysis Activation
 
-This project is under active development.
+No external paid image service is required, but a real recognition model must be
+available before image recognition can be enabled. To activate it later, provide
+a locally hosted or explicitly approved vision service, add server-side model or
+API configuration, validate real image data, and replace the honest 501 response
+in `backend/controllers/appController.js`. Do not enable the current endpoint
+until it returns recognized food items and clearly labeled estimated nutrients.
+
+## Demonstration Guide
+
+1. Start the backend and frontend in separate terminals.
+2. Register a temporary account.
+3. Complete My profile with dietary type, allergies and a living arrangement.
+4. Add two or three kitchen ingredients.
+5. Open Food planner, change meal type and budget, then find meals.
+6. Save a meal or add it to meal history.
+7. Open Nutrition to inspect local estimates and try the photo upload limitation.
+8. Switch language in Settings and refresh the page to verify persistence.
+9. Log out and log back in to verify account data and language persistence.

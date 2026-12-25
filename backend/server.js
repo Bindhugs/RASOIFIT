@@ -1,6 +1,8 @@
 import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import db from "./database/db.js";
 import "./database/schema.js";
 import authRoutes from "./routes/authRoutes.js";
@@ -27,11 +29,6 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`RASOIFIT backend running at http://localhost:${PORT}`);
-});
-
 // Database connection test
 app.get("/api/db-health", (req, res) => {
   try {
@@ -51,3 +48,13 @@ app.get("/api/db-health", (req, res) => {
     });
   }
 });
+
+export { app };
+
+const currentFile = fileURLToPath(import.meta.url);
+const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === currentFile;
+if (isMainModule) {
+  app.listen(PORT, () => {
+    console.log(`RASOIFIT backend running at http://localhost:${PORT}`);
+  });
+}
