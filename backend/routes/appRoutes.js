@@ -4,9 +4,15 @@ import {
   listFamily, saveFamily, deleteFamily, listIngredients,
   getRecommendations, getPlannerPreferences, savePlannerPreferences, saveMealPlan, listMealPlans, deleteMealPlan,
   markMealEaten, listMealHistory, deleteMealHistory,
-  analyzeFood, analyzeFoodPhoto,
-  getSettings, saveSettings, assistant,
+  analyzeFoodPhoto,
+  getSettings, saveSettings, assistant, getAssistantProfile, saveAssistantProfile,
 } from "../controllers/appController.js";
+import {
+  analyzeNutritionFood,
+  analyzeNutritionMeal,
+  getNutritionFoodDetails,
+  searchNutritionFoods,
+} from "../controllers/nutritionController.js";
 
 const router = express.Router();
 router.use(authenticateUser);
@@ -23,10 +29,15 @@ router.delete("/meal-plans/:id", deleteMealPlan);
 router.post("/meal-history", markMealEaten);
 router.get("/meal-history", listMealHistory);
 router.delete("/meal-history/:id", deleteMealHistory);
-router.post("/nutrition/analyze", analyzeFood);
+router.post("/nutrition/search", searchNutritionFoods);
+router.get("/nutrition/food/:fdcId", getNutritionFoodDetails);
+router.post("/nutrition/analyze-meal", analyzeNutritionMeal);
+router.post("/nutrition/analyze", analyzeNutritionFood);
 router.post("/nutrition/analyze-image", analyzeFoodPhoto);
 router.get("/settings", getSettings);
 router.put("/settings", saveSettings);
 router.post("/assistant", assistant);
+router.get("/assistant-profile", getAssistantProfile);
+router.put("/assistant-profile", saveAssistantProfile);
 
 export default router;

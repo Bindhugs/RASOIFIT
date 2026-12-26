@@ -1,5 +1,3 @@
-const NUTRIENTS = ["calories", "carbs", "protein", "fats", "fibre", "sugar", "sodium"];
-
 export class VisionAnalysisError extends Error {
   constructor(message, status) {
     super(message);
@@ -70,7 +68,20 @@ function safeProviderCode(value) {
   return PROVIDER_CODES.has(value) ? value : null;
 }
 
-function providerFailure(status, payload) {
+function safeProviderMessage(value, apiKey) {
+  if (typeof value !== "string") return null;
+  let message = value;
+  if (typeof apiKey === "string" && apiKey) message = message.split(apiKey).join("[REDACTED_KEY]");
+  return message
+    .replace(/Bearer\s+[^\s,;]+/gi, "Bearer [REDACTED]")
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_KEY]")
+    .replace(/data:image\/[a-z0-9.+-]+;base64,[a-z0-9+/=]+/gi, "[REDACTED_IMAGE]")
+    .replace(/\b[A-Za-z0-9+/_=-]{96,}\b/g, "[REDACTED_DATA]")
+    .replace(/((?:api[_ -]?key|authorization|token|secret)\s*[:=]\s*)[^\s,;]+/gi, "$1[REDACTED]")
+    .slice(0, 500);
+}
+
+function providerFailure(status, payload, attempt, apiKey, providerDurationMs) {
   const envelope = Array.isArray(payload) ? payload[0] : payload;
   const error = envelope?.error || {};
   // Only known diagnostic identifiers are logged. Provider messages may echo inputs.
@@ -78,6 +89,7 @@ function providerFailure(status, payload) {
   const type = safeProviderCode(error.status) || safeProviderCode(error.type);
   const param = PROVIDER_PARAMS.has(error.param) ? error.param : null;
   const providerMessage = typeof error.message === "string" ? error.message : "";
+  const safeMessage = safeProviderMessage(providerMessage, apiKey);
   const billing = [code, type].some(value => ["credit_balance_exhausted", "insufficient_quota", "billing_hard_limit_reached", "RESOURCE_EXHAUSTED"].includes(value)) ||
     /quota|billing|credit balance/i.test(providerMessage);
   const imageIssue = ["invalid_image", "invalid_image_format", "image_parse_error"].includes(code) ||
@@ -107,7 +119,14 @@ function providerFailure(status, payload) {
     message = "The vision provider rejected the request format. Check the configured model and endpoint.";
   }
   const providerCode = typeof error.code === "number" ? error.code : code;
-  console.warn("Food vision provider request failed", { status, providerCode, providerStatus: type, param, category: billing ? "billing" : imageIssue ? "image" : responseStatus === 503 ? "configuration_or_capacity" : "provider" });
+  const category = billing ? "quota_or_billing"
+    : imageIssue || status === 415 ? "unsupported_image"
+      : status === 401 || status === 403 || /api.?key|unauthori[sz]ed|permission denied/i.test(providerMessage) ? "authentication"
+        : status === 429 ? "rate_limit"
+          : status === 503 || type === "UNAVAILABLE" ? "temporary_unavailability"
+            : status === 404 || param === "model" || code === "model_not_found" ? "model_configuration"
+              : "provider_request";
+  console.warn("Food vision provider request failed", { status, providerCode, providerStatus: type, providerMessage: safeMessage, param, attempt, providerDurationMs, failureType: "provider_response", category });
   return new VisionAnalysisError(message, responseStatus);
 }
 
@@ -125,11 +144,13 @@ export async function analyzeFoodImage(imageData, retryOptions = {}) {
     signal: null,
     body: JSON.stringify({
         model,
+      reasoning_effort: "low",
+      max_tokens: 256,
         response_format: { type: "json_object" },
         messages: [{
           role: "user",
           content: [
-            { type: "text", text: 'Analyze the food photograph conservatively. Return a JSON object with identified (boolean), items (array of objects with name and ingredients array of ingredients that are visible or reasonably inferable), portionGrams (estimated total grams), nutrition (estimated total portion values: calories in kcal, carbs, protein, fats, fibre, sugar in grams, sodium in mg), and notes (short explanation of uncertainty). Use null for unavailable nutrients. If food or portion cannot be identified reliably, return identified false. Do not invent nutritional values. Do not claim an allergen or ingredient is absent because it is not visible. State that hidden ingredients cannot be confirmed and users must check with the preparer or package.' },
+            { type: "text", text: 'Identify the distinct foods visibly present. Return only concise JSON: {"identified": boolean, "items": [{"name": string}]}. Use an empty items array and identified=false when no food is clearly recognizable. Do not include ingredients, descriptions, quantities, recipes, calories, or nutrition.' },
             { type: "image_url", image_url: { url: imageData } },
           ],
         }],
@@ -140,12 +161,31 @@ export async function analyzeFoodImage(imageData, retryOptions = {}) {
   const now = retryOptions.now || Date.now;
   let response;
   let successPayload;
+  let attemptsMade = 0;
+  let providerDurationMs = 0;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    if (retryOptions.signal?.aborted) throw new VisionAnalysisError("Photo analysis was canceled.", 499);
+    attemptsMade = attempt;
+    const attemptStartedAt = performance.now();
+    let attemptDurationMs;
     try {
-      response = await fetch(endpoint, { ...requestOptions, signal: AbortSignal.timeout(60000) });
-    } catch {
-      console.warn("Food vision provider connection failed");
-      throw new VisionAnalysisError("The photo analysis service could not be reached. Please try again.", 503);
+      const timeoutSignal = AbortSignal.timeout(20000);
+      const signal = retryOptions.signal ? AbortSignal.any([retryOptions.signal, timeoutSignal]) : timeoutSignal;
+      response = await fetch(endpoint, { ...requestOptions, signal });
+      attemptDurationMs = Math.round(performance.now() - attemptStartedAt);
+      providerDurationMs += attemptDurationMs;
+      if (response.ok) {
+        console.info("Food vision provider request completed", { model, status: response.status || 200, attempt, providerDurationMs: attemptDurationMs, failureType: "provider_response" });
+      }
+    } catch (error) {
+      const connectionDurationMs = Math.round(performance.now() - attemptStartedAt);
+      if (retryOptions.signal?.aborted) throw new VisionAnalysisError("Photo analysis was canceled.", 499);
+      if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+        console.warn("Food vision provider request timed out", { model, status: null, providerCode: null, providerMessage: "Request exceeded 20000ms.", timeoutMs: 20000, attempt, providerDurationMs: connectionDurationMs, failureType: "timeout" });
+        throw new VisionAnalysisError("Gemini took too long to respond. Please retry the photo analysis.", 504);
+      }
+      console.warn("Food vision provider connection failed", { model, status: null, providerCode: null, providerMessage: "Backend could not connect to Gemini.", attempt, providerDurationMs: connectionDurationMs, failureType: "connection_error" });
+      throw new VisionAnalysisError("Gemini could not be reached from the backend. Check the backend network connection and try again.", 503);
     }
     if (response.ok) {
       successPayload = await response.json().catch(() => null);
@@ -153,22 +193,36 @@ export async function analyzeFoodImage(imageData, retryOptions = {}) {
     }
     const payload = await response.json().catch(() => null);
     if (!isRetryableProviderFailure(response.status, payload) || attempt === MAX_ATTEMPTS) {
-      throw providerFailure(response.status, payload);
+      throw providerFailure(response.status, payload, attempt, key, providerDurationMs);
     }
+    const providerError = (Array.isArray(payload) ? payload[0] : payload)?.error || {};
     const retryAfter = retryAfterMilliseconds(response.headers?.get?.("retry-after"), now());
     const exponentialCeiling = Math.min(MAX_RETRY_DELAY_MS, BASE_BACKOFF_MS * (2 ** (attempt - 1)));
     const jitteredBackoff = Math.floor(Math.max(0, Math.min(1, random())) * exponentialCeiling);
     const retryDelay = retryAfter === null ? jitteredBackoff : retryAfter;
-    console.info("Retrying transient Gemini request", { attempt, nextAttempt: attempt + 1, maxAttempts: MAX_ATTEMPTS, status: response.status, delayMs: retryDelay });
+    console.warn("Retrying transient Gemini request", {
+      status: response.status,
+      providerCode: safeProviderCode(providerError.code),
+      providerStatus: safeProviderCode(providerError.status) || safeProviderCode(providerError.type),
+      providerMessage: safeProviderMessage(providerError.message, key),
+      attempt,
+      nextAttempt: attempt + 1,
+      maxAttempts: MAX_ATTEMPTS,
+      providerDurationMs: attemptDurationMs,
+      delayMs: retryDelay,
+      failureType: "provider_response_retry",
+    });
     await sleep(retryDelay);
   }
   let result;
   try {
     result = JSON.parse(successPayload?.choices?.[0]?.message?.content);
   } catch {
+    console.warn("Food vision provider returned an invalid response", { status: response?.status || 200, providerCode: null, providerMessage: "Response was missing parseable message content.", attempt: attemptsMade, failureType: "invalid_response" });
     throw new VisionAnalysisError("The photo analysis service returned an unreadable result.", 502);
   }
   if (!result || typeof result.identified !== "boolean") {
+    console.warn("Food vision provider returned an invalid response", { status: response?.status || 200, providerCode: null, providerMessage: "Response JSON did not contain a boolean identified field.", attempt: attemptsMade, failureType: "invalid_response" });
     throw new VisionAnalysisError("The vision service returned an invalid analysis response. Try another photo.", 502);
   }
   if (result.identified === false || !Array.isArray(result.items) || !result.items.length) {
@@ -178,11 +232,15 @@ export async function analyzeFoodImage(imageData, retryOptions = {}) {
     .map(item => ({
       name: item.name.trim().slice(0, 120),
       ingredients: Array.isArray(item.ingredients) ? item.ingredients.filter(value => typeof value === "string").map(value => value.slice(0, 100)) : [],
-    }));
-  const positive = value => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-  const nutrition = Object.fromEntries(NUTRIENTS.map(key => [key, positive(result.nutrition?.[key])]));
-  if (!items.length || nutrition.calories === null || !positive(result.portionGrams) || result.portionGrams > 10000) {
-    throw new VisionAnalysisError("The service could not estimate this food and portion. Try another photo.", 422);
-  }
-  return { items, portionGrams: result.portionGrams, nutrition, notes: typeof result.notes === "string" ? result.notes.slice(0, 500) : "" };
+    })).slice(0, 12);
+  if (!items.length) throw new VisionAnalysisError("No food could be identified in this photo. Try a clearer image.", 422);
+  return {
+    items,
+    notes: typeof result.notes === "string" ? result.notes.slice(0, 500) : "",
+    performance: {
+      model: typeof successPayload?.model === "string" ? successPayload.model : model,
+      providerDurationMs: Math.round(providerDurationMs),
+      attempts: attemptsMade,
+    },
+  };
 }

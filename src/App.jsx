@@ -1,8 +1,15 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
-import { api, clearSession, getToken, setSession } from "./services/api";
+import { api, clearSession, consumeExpiredSessionFlag, getToken, setSession } from "./services/api";
 import { languageNames, useTranslation } from "./i18n";
 import { parseIngredientInput, uniqueIngredients, replaceIngredient } from "./services/ingredients";
 import { foodSwapCategories, foodSwaps, getLocalizedFoodSwap } from "./services/foodSwaps";
+import NutritionAnalysisWorkspace from "./components/NutritionAnalysisWorkspace";
+import PhotoNutritionResults from "./components/PhotoNutritionResults";
+import ProgressBar from "./components/ProgressBar";
+import useProgress from "./hooks/useProgress";
+import { MAX_MANUAL_FOODS, addManualFoodEntry, editManualFoodEntry, normalizeManualFoodNames, removeManualFoodEntry, shouldOfferManualFoodEntry } from "./services/manualFoodEntries";
+import { isFoodSwapEligible } from "./services/healthySwapEligibility";
+import { optimizeFoodImage } from "./services/optimizeFoodImage";
 import vegetarianBowl from "./assets/food/vegetarian-bowl-illustration.svg";
 import nonVegetarianBowl from "./assets/food/non-vegetarian-bowl-illustration.svg";
 import "./App.css";
@@ -19,7 +26,7 @@ const navItems = [
   ["settings", "Settings", "sliders"],
 ];
 
-const DIETARY_TYPES = ["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"];
+const DIETARY_TYPES = ["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian", "No specific preference"];
 const FAMILY_DIETARY_PREFERENCES = [
   "Vegetarian",
   "Non-vegetarian",
@@ -141,7 +148,8 @@ function Notice({ notice }) {
 function App() {
   const routeFromHash = () => location.hash.slice(1).split("?")[0] || "home";
   const [route, setRoute] = useState(routeFromHash);
-  const [token, setToken] = useState(getToken());
+  const [token, setToken] = useState(() => getToken());
+  const [sessionExpired, setSessionExpired] = useState(() => consumeExpiredSessionFlag());
   const [theme, setTheme] = useState(() => localStorage.getItem("rasoifit-theme") || "light");
   const [dietaryType, setDietaryType] = useState("Vegetarian");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -169,6 +177,7 @@ function App() {
     function onUnauthorized() {
       clearSession();
       setToken(null);
+      setSessionExpired(true);
       setDietaryType("Vegetarian");
       dietarySaveSequence.current += 1;
       setDietaryLoadError(null);
@@ -179,7 +188,18 @@ function App() {
     }
 
     window.addEventListener("rasoifit:unauthorized", onUnauthorized);
-    return () => window.removeEventListener("rasoifit:unauthorized", onUnauthorized);
+    function onStorage(event) {
+      if (event.key !== "rasoifit-token" || event.newValue !== null) return;
+      setToken(null);
+      setSessionExpired(true);
+      setRoute("login");
+      if (location.hash !== "#login") location.hash = "login";
+    }
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("rasoifit:unauthorized", onUnauthorized);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   useEffect(() => {
@@ -270,6 +290,7 @@ function App() {
   function logout() {
     clearSession();
     setToken(null);
+    setSessionExpired(false);
     setDietaryType("Vegetarian");
     dietarySaveSequence.current += 1;
     setDietaryLoadError(null);
@@ -285,7 +306,7 @@ function App() {
       const mode = route === "login" ? "login" : ["auth", "register"].includes(route) ? "register" : route;
       if (mode === "forgot-password") return <ForgotPasswordPage go={go} />;
       if (mode === "reset-password") return <ResetPasswordPage go={go} />;
-      return <AuthPage mode={mode} go={go} onAuth={(t, u) => { setSession(t, u); setLanguage("en"); setToken(t); go(mode === "register" ? "onboarding" : "dashboard"); }} />;
+      return <AuthPage mode={mode} go={go} sessionExpired={sessionExpired} onAuth={(t, u) => { setSession(t, u); setSessionExpired(false); setLanguage("en"); setToken(t); go(mode === "register" ? "onboarding" : "dashboard"); }} />;
     }
   } else if (route === "onboarding") {
     return (
@@ -309,6 +330,7 @@ function App() {
   }
 
   if (!token) {
+    if (sessionExpired) return <AuthPage mode="login" go={go} sessionExpired onAuth={(t, u) => { setSession(t, u); setSessionExpired(false); setToken(t); go("dashboard"); }} />;
     return (
       <LandingPage
         go={go}
@@ -346,7 +368,7 @@ function App() {
         {appErrors.map(error => <Notice key={error} notice={{ type: "error", text: error }} />)}
         {route === "dashboard" && <DashboardPage go={go} dietaryType={dietaryType} onDietaryTypeChange={changeDietaryType} dietaryReady={dietaryReady} />}
         {route === "planner" && <PlannerPage dietaryType={dietaryType} dietaryReady={dietaryReady} />}
-        {route === "nutrition" && <NutritionPage dietaryType={dietaryType} appErrors={appErrors} />}
+        {route === "nutrition" && <NutritionPage appErrors={appErrors} />}
         {route === "swaps" && <HealthySwapsPage />}
         {route === "history" && <HistoryPage />}
         {route === "family" && <FamilyPage go={go} />}
@@ -458,7 +480,7 @@ function LandingPage({ go, theme, setTheme, dietaryType, setDietaryType }) {
   );
 }
 
-function AuthPage({ mode, go, onAuth }) {
+function AuthPage({ mode, go, onAuth, sessionExpired = false }) {
   const { t } = useTranslation();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -491,6 +513,7 @@ function AuthPage({ mode, go, onAuth }) {
             <button type="button" role="tab" aria-selected={mode === "register"} className={mode === "register" ? "active" : ""} onClick={() => go("register")}>{t("Create account")}</button>
           </div>
           <Notice notice={notice} />
+          {sessionExpired && <Notice notice={{ type: "error", text: "Your session has expired. Please log in again." }} />}
           <label>{t("Email")}<input type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required /></label>
           <label>{t("Password")}<input type="password" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? 8 : undefined} value={password} onChange={e => setPassword(e.target.value)} required /></label>
           <button className="primary large" disabled={busy}>{busy ? t("Please wait…") : t(mode === "login" ? "Log in" : "Create account")}</button>
@@ -634,18 +657,30 @@ function DashboardPage({ go, dietaryType, onDietaryTypeChange, dietaryReady }) {
   const { t } = useTranslation();
   const [profile, setProfile] = useState(null);
   const [mealPlans, setMealPlans] = useState([]);
+  const [history, setHistory] = useState([]);
+  const [historyError, setHistoryError] = useState("");
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const mealsToday = history.filter(row => isSameLocalDay(row.eaten_at, new Date()));
+  const nutritionToday = Object.fromEntries(["calories", "protein", "carbs", "fats"].map(key => {
+    const values = mealsToday.map(row => row[key]).filter(value => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))).map(Number);
+    return [key, values.length ? Math.round(values.reduce((total, value) => total + value, 0) * 10) / 10 : null];
+  }));
 
   async function loadDashboard() {
-    const [profileRes, plansRes] = await Promise.allSettled([
+    const [profileRes, plansRes, historyRes] = await Promise.allSettled([
       api("/profile"),
       api("/app/meal-plans"),
+      api("/app/meal-history"),
     ]);
     if (profileRes.status === "fulfilled") setProfile(profileRes.value.profile);
     else setProfile(null);
     if (plansRes.status === "fulfilled") setMealPlans(plansRes.value.mealPlans || []);
+    if (historyRes.status === "fulfilled") {
+      setHistory(historyRes.value.history || []);
+      setHistoryError("");
+    } else setHistoryError(historyRes.reason?.message || "Unable to load meal history.");
     setLoading(false);
   }
 
@@ -654,11 +689,16 @@ function DashboardPage({ go, dietaryType, onDietaryTypeChange, dietaryReady }) {
     Promise.allSettled([
       api("/profile"),
       api("/app/meal-plans"),
-    ]).then(([profileRes, plansRes]) => {
+      api("/app/meal-history"),
+    ]).then(([profileRes, plansRes, historyRes]) => {
       if (!active) return;
       if (profileRes.status === "fulfilled") setProfile(profileRes.value.profile);
       else setProfile(null);
       if (plansRes.status === "fulfilled") setMealPlans(plansRes.value.mealPlans || []);
+      if (historyRes.status === "fulfilled") {
+        setHistory(historyRes.value.history || []);
+        setHistoryError("");
+      } else setHistoryError(historyRes.reason?.message || "Unable to load meal history.");
     }).catch(error => {
       if (active) setNotice({ type: "error", text: error.message });
     }).finally(() => {
@@ -725,6 +765,36 @@ function DashboardPage({ go, dietaryType, onDietaryTypeChange, dietaryReady }) {
         <article><span className="stat-icon"><Icon name="wallet" /></span><div><p>{t("Monthly budget")}</p><strong>{profile?.monthly_budget !== null && profile?.monthly_budget !== undefined ? `₹${profile.monthly_budget}` : t("Not set")}</strong></div></article>
         <article><span className="stat-icon"><Icon name="target" /></span><div><p>{t("Health goal")}</p><strong>{t(profile?.health_goal || "Add a goal")}</strong></div></article>
       </div>
+
+      <section className="dashboard-nutrition" aria-labelledby="dashboard-nutrition-title">
+        <div className="section-row">
+          <div>
+            <h2 id="dashboard-nutrition-title">{t("Today's nutrition")}</h2>
+            <p>{t("From meals logged today")}</p>
+          </div>
+          <button type="button" className="secondary" onClick={() => go("history")}>{t("Meal history")}</button>
+        </div>
+        {loading ? (
+          <div className="card empty-state">{t("Loading nutrition summary…")}</div>
+        ) : historyError ? (
+          <div className="card empty-state" role="status">{historyError}</div>
+        ) : mealsToday.length ? (
+          <div className="dashboard-nutrition-grid">
+            {[["calories", "kcal"], ["protein", "g"], ["carbs", "g"], ["fats", "g"]].map(([key, unit]) => (
+              <article className="card dashboard-nutrition-stat" key={key}>
+                <span>{t(key)}</span>
+                <strong>{nutritionToday[key] === null ? "—" : nutritionToday[key]} <small>{t(unit)}</small></strong>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="card empty-state">
+            <Icon name="chart" />
+            <span>{t("No meals logged today.")}</span>
+            <button type="button" className="secondary" onClick={() => go("nutrition")}>{t("Log a meal")}</button>
+          </div>
+        )}
+      </section>
 
       <h2>{t("What would you like to do?")}</h2>
       <div className="action-grid">
@@ -1134,6 +1204,7 @@ function ProfilePage({
 
 function PlannerPage({ dietaryType, dietaryReady }) {
   const { t } = useTranslation();
+  const { operation: progressOperation, begin: beginProgress, complete: completeProgress, fail: failProgress } = useProgress();
   const [plannerDietaryType, setPlannerDietaryType] = useState(dietaryType);
   const [mealType, setMealType] = useState("breakfast");
   const [budget, setBudget] = useState(100);
@@ -1149,6 +1220,7 @@ function PlannerPage({ dietaryType, dietaryReady }) {
   const [hasSearched, setHasSearched] = useState(true);
   const [searchVersion, setSearchVersion] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [loggingMealId, setLoggingMealId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [hydrated, setHydrated] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -1204,6 +1276,7 @@ function PlannerPage({ dietaryType, dietaryReady }) {
   useEffect(() => {
     if (!hydrated || !hasSearched) return undefined;
     let active = true;
+    let progressId = null;
     const timer = setTimeout(async () => {
       setMeals([]);
       setNotice(null);
@@ -1213,6 +1286,7 @@ function PlannerPage({ dietaryType, dietaryReady }) {
         return;
       }
       setBusy(true);
+      progressId = beginProgress(t("Preparing your meal recommendations…"));
       try {
         const data = await api("/app/recommendations", {
           method: "POST",
@@ -1221,17 +1295,22 @@ function PlannerPage({ dietaryType, dietaryReady }) {
         if (!active) return;
         setMeals(data.meals);
         setNotice(data.meals.length ? null : { text: "No matching meals found for these ingredients and preferences." });
+        completeProgress(progressId);
       } catch (error) {
-        if (active) setNotice({ type: "error", text: error.message });
+        if (active) {
+          failProgress(progressId);
+          setNotice({ type: "error", text: error.message });
+        }
       } finally {
         if (active) setBusy(false);
       }
     }, 250);
     return () => {
       active = false;
+      if (progressId !== null) failProgress(progressId);
       clearTimeout(timer);
     };
-  }, [hydrated, hasSearched, searchVersion, mealType, budget, ingredients, includeFamily, plannerDietaryType]);
+  }, [hydrated, hasSearched, searchVersion, mealType, budget, ingredients, includeFamily, plannerDietaryType, beginProgress, completeProgress, failProgress, t]);
 
   function addIngredients(value = ingredientInput) {
     const entered = parseIngredientInput(value);
@@ -1310,6 +1389,9 @@ function PlannerPage({ dietaryType, dietaryReady }) {
   }
 
   async function logMeal(meal) {
+    const mealKey = `${meal.name}-${meal.mealType || mealType}`;
+    if (loggingMealId === mealKey) return;
+    setLoggingMealId(mealKey);
     try {
       await api("/app/meal-history", {
         method: "POST",
@@ -1327,6 +1409,8 @@ function PlannerPage({ dietaryType, dietaryReady }) {
       setNotice({ text: "Added to meal history." });
     } catch (error) {
       setNotice({ type: "error", text: error.message });
+    } finally {
+      setLoggingMealId(null);
     }
   }
 
@@ -1425,6 +1509,7 @@ function PlannerPage({ dietaryType, dietaryReady }) {
         </div>
         <button className="primary" disabled={busy || loading || !hydrated}>{loading ? t("Loading planner…") : busy ? t("Finding meals…") : t("Find meals")}</button>
       </form>
+      <ProgressBar operation={progressOperation} />
       <div className="meal-grid">
         {meals.map(meal => (
           <article className="meal-card card" key={meal.name}>
@@ -1448,47 +1533,12 @@ function PlannerPage({ dietaryType, dietaryReady }) {
             )}
             <div className="meal-card-actions">
               <button type="button" className="secondary" onClick={() => save(meal)}>{t("Save meal")}</button>
-              <button type="button" className="secondary" onClick={() => logMeal(meal)}>{t("Add to history")}</button>
+              <button type="button" className="secondary" onClick={() => logMeal(meal)} disabled={loggingMealId === `${meal.name}-${meal.mealType || mealType}`}>{t("Add to history")}</button>
             </div>
           </article>
         ))}
       </div>
     </div>
-  );
-}
-
-const CHART_NUTRIENTS = [
-  ["protein", "protein"],
-  ["carbs", "carbs"],
-  ["fats", "fats"],
-  ["fibre", "fibre"],
-];
-
-function NutrientBarChart({ values, title = "Nutrients per portion" }) {
-  const { t } = useTranslation();
-  const nutrients = CHART_NUTRIENTS
-    .map(([key, label]) => ({ key, label, value: values[key] }))
-    .filter(item => typeof item.value === "number" && Number.isFinite(item.value));
-  const maximum = Math.max(...nutrients.map(item => item.value), 0);
-
-  if (!nutrients.length) return null;
-
-  return (
-    <section className="nutrient-chart" aria-labelledby="nutrient-chart-title">
-      <h3 id="nutrient-chart-title">{t(title)}</h3>
-      <p className="dataset-note">{t("Bar lengths compare calculated grams. Fibre is also included in carbohydrates.")}</p>
-      <div className="nutrient-chart-rows">
-        {nutrients.map(({ key, label, value }) => (
-          <div className="nutrient-chart-row" key={key}>
-            <span className="nutrient-chart-label">{t(label)}</span>
-            <div className="nutrient-chart-track" role="img" aria-label={`${t(label)}: ${value} ${t("g")}`}>
-              <span className={`nutrient-chart-bar nutrient-chart-bar-${key}`} style={{ width: `${maximum > 0 ? Math.max(value / maximum * 100, value > 0 ? 2 : 0) : 0}%` }} />
-            </div>
-            <strong>{value} {t("g")}</strong>
-          </div>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -1560,27 +1610,6 @@ function NutrientPieChart({ values, title }) {
   );
 }
 
-const ALLERGEN_GROUPS = [
-  ["dairy", "milk", "curd", "yogurt", "butter", "cream", "paneer"],
-  ["gluten", "wheat", "atta", "barley", "rye"],
-  ["peanut", "groundnut"],
-  ["tree nut", "almond", "cashew", "walnut", "pistachio", "hazelnut"],
-];
-
-function swapHasAllergen(swap, allergy) {
-  const normalizedAllergy = allergy.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim();
-  if (!normalizedAllergy) return false;
-  const alternatives = [...swap.allergens, ...swap.ingredients]
-    .map(value => value.toLowerCase().replace(/[^a-z0-9 ]/g, " ").trim());
-  if (alternatives.some(value => value === normalizedAllergy || value.includes(normalizedAllergy) || normalizedAllergy.includes(value))) {
-    return true;
-  }
-  return ALLERGEN_GROUPS.some(group => {
-    const matches = value => group.some(item => value === item || value.includes(item));
-    return matches(normalizedAllergy) && alternatives.some(matches);
-  });
-}
-
 function HealthySwapsPage() {
   const { language, t } = useTranslation();
   const [profile, setProfile] = useState(null);
@@ -1613,10 +1642,6 @@ function HealthySwapsPage() {
 
   const visibleSwaps = foodSwaps.filter(swap => {
     const localizedSwap = getLocalizedFoodSwap(swap, language);
-    const dietaryType = profile?.dietary_type;
-    const dietMatches = !["Vegan", "Vegetarian", "Eggetarian"].includes(dietaryType) || swap.diets.includes(dietaryType);
-    const allergies = profile?.allergies || [];
-    const allergyMatches = !allergies.some(allergy => swapHasAllergen(swap, allergy));
     const categoryMatches = category === "All" || swap.category === category;
     const query = deferredSearch.trim().toLowerCase();
     const searchMatches = !query || [
@@ -1628,7 +1653,7 @@ function HealthySwapsPage() {
       t(swap.category),
     ]
       .some(value => value.toLowerCase().includes(query));
-    return dietMatches && allergyMatches && categoryMatches && searchMatches;
+    return isFoodSwapEligible(swap, profile) && categoryMatches && searchMatches;
   });
 
   return (
@@ -1647,7 +1672,7 @@ function HealthySwapsPage() {
         </div>
       </div>
       <Notice notice={profileNotice} />
-      {profile && <p className="dataset-note swaps-personal-note">{t("Suggestions are filtered using your saved dietary type and allergies. Review ingredients and food labels before choosing.")}</p>}
+      {profile ? <p className="dataset-note swaps-personal-note">{t("Suggestions are filtered using your saved dietary type and allergies. Review ingredients and food labels before choosing.")}</p> : <p className="dataset-note swaps-personal-note">{t("Add your dietary preference and allergies in My profile for more relevant swaps. No preference is assumed when profile details are missing.")}</p>}
       <div ref={resultsRef} className="swaps-results" style={resultsMinHeight ? { minHeight: `${resultsMinHeight}px` } : undefined}>
         {visibleSwaps.length ? (
           <div className="food-swaps-grid">
@@ -1672,36 +1697,40 @@ function HealthySwapsPage() {
   );
 }
 
-const NUTRITION_FOODS = [
-  "oats", "milk", "egg", "chicken", "rice", "dal", "paneer",
-  "tomato", "spinach", "banana", "potato", "onion", "besan flour",
-  "wheat flour", "yogurt", "poha", "peanut",
-];
 const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
-function NutritionPage({ dietaryType, appErrors }) {
+function NutritionPage({ appErrors }) {
   const { t } = useTranslation();
+  const { operation: progressOperation, begin: beginProgress, complete: completeProgress, fail: failProgress } = useProgress();
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyLoadError, setHistoryLoadError] = useState(null);
-  const [food, setFood] = useState("oats");
-  const [portion, setPortion] = useState(100);
-  const [result, setResult] = useState(null);
-  const [notice, setNotice] = useState(null);
-  const [busy, setBusy] = useState(false);
 
   const [imageFile, setImageFile] = useState(null);
   const [imagePreview, setImagePreview] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   const [imageNotice, setImageNotice] = useState(null);
   const [imageResult, setImageResult] = useState(null);
+  const [confirmedFoodNames, setConfirmedFoodNames] = useState([]);
+  const [calculatedMeal, setCalculatedMeal] = useState(null);
+  const [manualFallback, setManualFallback] = useState(false);
+  const [manualEntryOpen, setManualEntryOpen] = useState(false);
+  const [manualFoodNames, setManualFoodNames] = useState([]);
+  const [manualEntryNotice, setManualEntryNotice] = useState("");
+  const [imageMetrics, setImageMetrics] = useState(null);
   const imageInputRef = useRef(null);
   const imageRequest = useRef(0);
+  const imageProgressId = useRef(null);
+  const imageBusyRef = useRef(false);
+  const imageAbortRef = useRef(null);
+  const optimizedImageCacheRef = useRef(null);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
   }, [imagePreview]);
+
+  useEffect(() => () => imageAbortRef.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -1718,62 +1747,33 @@ function NutritionPage({ dietaryType, appErrors }) {
     return () => { active = false; };
   }, []);
 
-  const nutritionTotals = history.reduce((sum, item) => ({
-    calories: Math.round((sum.calories + (Number(item.calories) || 0)) * 10) / 10,
-    protein: Math.round((sum.protein + (Number(item.protein) || 0)) * 10) / 10,
-    carbs: Math.round((sum.carbs + (Number(item.carbs) || 0)) * 10) / 10,
-    fats: Math.round((sum.fats + (Number(item.fats) || 0)) * 10) / 10,
-    fibre: Math.round((sum.fibre + (Number(item.fibre) || 0)) * 10) / 10,
-  }), { calories: 0, protein: 0, carbs: 0, fats: 0, fibre: 0 });
+  const summaryNutrients = ["calories", "protein", "carbs", "fats", "fibre", "sugar"];
+  const nutritionTotals = Object.fromEntries(summaryNutrients.map(key => {
+    const values = history.map(item => item[key]);
+    if (values.some(value => value === null || value === undefined || value === "" || !Number.isFinite(Number(value)))) return [key, null];
+    return [key, Math.round(values.reduce((sum, value) => sum + Number(value), 0) * 10) / 10];
+  }));
 
-  async function analyze(event) {
-    event.preventDefault();
-    setNotice(null);
-    const grams = Number(portion);
-    if (!Number.isFinite(grams) || grams <= 0 || grams > 10000) {
-      setResult(null);
-      setNotice({ type: "error", text: "Enter a valid portion in grams between 1 and 10000." });
-      return;
-    }
-    setBusy(true);
-    try {
-      const d = await api("/app/nutrition/analyze", {
-        method: "POST",
-        body: JSON.stringify({ foodName: food, portionGrams: grams }),
-      });
-      setResult(d);
-    } catch (error) {
-      setResult(null);
-      setNotice({ type: "error", text: error.message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function addHistory() {
-    if (!result) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await api("/app/meal-history", {
-        method: "POST",
-        body: JSON.stringify({ mealName: food, portion: `${portion} g`, ...result.nutrition }),
-      });
-      setHistory(current => [...current, result.nutrition]);
-      setNotice({ text: "Added to meal history." });
-    } catch (error) {
-      setNotice({ type: "error", text: error.message });
-    } finally {
-      setBusy(false);
-    }
+  async function refreshHistory() {
+    const data = await api("/app/meal-history");
+    setHistory(data.history || []);
   }
 
   function handleImageSelect(event) {
     const file = event.target.files?.[0];
+    imageAbortRef.current?.abort();
+    imageAbortRef.current = null;
     imageRequest.current += 1;
+    optimizedImageCacheRef.current = null;
+    if (imageProgressId.current !== null) failProgress(imageProgressId.current);
+    imageProgressId.current = null;
     setImageBusy(false);
+    imageBusyRef.current = false;
     setImageNotice(null);
+    setImageMetrics(null);
     setImageResult(null);
+    setConfirmedFoodNames([]);
+    setManualFallback(false);
     if (!file) return;
     if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
       setImageFile(null);
@@ -1794,13 +1794,21 @@ function NutritionPage({ dietaryType, appErrors }) {
   }
 
   function clearImage() {
+    imageAbortRef.current?.abort();
+    imageAbortRef.current = null;
     imageRequest.current += 1;
+    optimizedImageCacheRef.current = null;
+    if (imageProgressId.current !== null) failProgress(imageProgressId.current);
+    imageProgressId.current = null;
     setImageBusy(false);
+    imageBusyRef.current = false;
     if (imageInputRef.current) imageInputRef.current.value = "";
     setImageFile(null);
     setImagePreview("");
     setImageResult(null);
     setImageNotice(null);
+    setImageMetrics(null);
+    setManualFallback(false);
   }
 
   function rejectInvalidImage(event) {
@@ -1813,37 +1821,73 @@ function NutritionPage({ dietaryType, appErrors }) {
   }
 
   async function analyzeImage(event) {
-    event.preventDefault();
+    event?.preventDefault?.();
+    if (imageBusyRef.current) return;
     if (!imageFile) {
       setImageNotice({ type: "error", text: "Select a food image file first." });
       return;
     }
+    imageBusyRef.current = true;
     const request = ++imageRequest.current;
+    const analysisStartedAt = performance.now();
+    const progressId = beginProgress(t("Preparing and analyzing your food photo…"));
+    const controller = new AbortController();
+    imageAbortRef.current = controller;
+    imageProgressId.current = progressId;
     setImageBusy(true);
     setImageNotice(null);
+    setImageMetrics(null);
     setImageResult(null);
     try {
-      const image = await new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = () => reject(new Error("Unable to read the selected image."));
-        reader.readAsDataURL(imageFile);
-      });
+      let optimized;
+      if (optimizedImageCacheRef.current?.file === imageFile) {
+        optimized = optimizedImageCacheRef.current.result;
+      } else {
+        optimized = await optimizeFoodImage(imageFile);
+        optimizedImageCacheRef.current = { file: imageFile, result: optimized };
+      }
+      if (request !== imageRequest.current || controller.signal.aborted) return;
+      const requestStartedAt = performance.now();
       const data = await api("/app/nutrition/analyze-image", {
         method: "POST",
-        body: JSON.stringify({ image }),
+        body: JSON.stringify({ image: optimized.dataUrl }),
+        signal: controller.signal,
       });
-      if (request === imageRequest.current) setImageResult(data);
+      if (request === imageRequest.current) {
+        setImageResult(data);
+        setImageMetrics({
+          originalBytes: optimized.originalBytes,
+          optimizedBytes: optimized.optimizedBytes,
+          preprocessingMs: optimized.preprocessingMs,
+          providerMs: data.performance?.providerDurationMs ?? Math.round(performance.now() - requestStartedAt),
+          totalMs: Math.round(performance.now() - analysisStartedAt),
+          model: data.performance?.model || "Configured Gemini model",
+        });
+        setManualFallback(false);
+        completeProgress(progressId);
+      }
     } catch (error) {
-      if (request === imageRequest.current) setImageNotice({ type: "error", text: error.message });
+      if (request === imageRequest.current) {
+        failProgress(progressId);
+        if (error.name !== "AbortError") {
+          setImageNotice({ type: "error", text: error.message });
+          setManualFallback(shouldOfferManualFoodEntry(error));
+        }
+      }
     } finally {
-      if (request === imageRequest.current) setImageBusy(false);
+      if (request === imageRequest.current) {
+        imageProgressId.current = null;
+        setImageBusy(false);
+        imageBusyRef.current = false;
+        if (imageAbortRef.current === controller) imageAbortRef.current = null;
+      }
     }
   }
 
   return (
     <div className="page">
       <PageHeader eyebrow="Approximate estimates" title="Nutrition analysis" />
+      <ProgressBar operation={progressOperation} />
       <section className="card image-analysis-card" aria-labelledby="food-image-title">
         <p className="eyebrow">{t("Photo upload")}</p>
         <h2 id="food-image-title">{t("Food image analysis")}</h2>
@@ -1861,49 +1905,97 @@ function NutritionPage({ dietaryType, appErrors }) {
                 <button type="button" className="text-button" onClick={clearImage}>{t("Remove image")}</button>
               </div>
             </>}
+            {imageMetrics && <small className="image-analysis-metrics">{t("Image performance")}: {(imageMetrics.originalBytes / 1024 / 1024).toFixed(2)} MB → {(imageMetrics.optimizedBytes / 1024 / 1024).toFixed(2)} MB · {t("Preprocessing")} {imageMetrics.preprocessingMs} ms · {t("Gemini")} {imageMetrics.providerMs} ms · {t("Total")} {imageMetrics.totalMs} ms · {imageMetrics.model}</small>}
             <Notice notice={imageNotice} />
+            {imageNotice?.type === "error" && /(temporarily|too long to respond|could not be reached|too many requests|try again later|timed out|network)/i.test(imageNotice.text) && <button type="button" className="secondary" disabled={imageBusy || !imageFile} onClick={() => analyzeImage()}>{t("Retry photo analysis")}</button>}
             <button type="submit" className="primary" disabled={imageBusy || !imageFile}>{imageBusy ? t("Analyzing image…") : t("Analyze food")}</button>
-          </form>
-          <div className="image-analysis-results" aria-live="polite" aria-busy={imageBusy}>
-            <h3>{t("Nutrition results")}</h3>
-            {imageBusy ? <p>{t("Analyzing image…")}</p> : imageResult ? <>
-              <p><strong>{t("Identified foods")}</strong> · {imageResult.items.map(item => item.name).join(", ")}</p>
-              <p>{t("Estimated portion")}: {imageResult.portionGrams} {t("g")}</p>
-              <div className="image-calories"><strong>{imageResult.nutrition.calories}</strong> {t("kcal")}</div>
-              <div className="nutrition-grid">
-                {Object.entries(imageResult.nutrition).filter(([key, value]) => key !== "calories" && (key !== "sodium" || value !== null)).map(([key, value]) => (
-                  <div key={key}><strong>{value === null ? t("Unavailable") : `${value} ${key === "sodium" ? "mg" : t("g")}`}</strong><span>{t(key)}</span></div>
-                ))}
+
+            <section className="photo-identification" aria-labelledby="photo-identification-title">
+              <div className="photo-identification-heading">
+                <div><p className="eyebrow">{imageResult ? t("AI-identified suggestions") : t("Food identification")}</p><h3 id="photo-identification-title">{t("Review food names")}</h3></div>
+                {imageResult && <span className="photo-suggestion-badge">{t("Not confirmed")}</span>}
               </div>
-              {imageResult.items.map(item => item.ingredients.length > 0 && <p key={item.name}><strong>{item.name}</strong> · {item.ingredients.join(", ")}</p>)}
-              {imageResult.notes && <p>{imageResult.notes}</p>}
-              {imageResult.warnings.length > 0 && <div className="notice error"><strong>{t("Dietary warnings")}</strong><ul>{imageResult.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
-              {imageResult.swaps.length > 0 && <div className="alternatives-box">
-                <h3>{t("Suggested alternatives")}</h3>
-                {imageResult.swaps.map(swap => <p key={swap.name}><strong>{swap.name}</strong> · {swap.reason} ({t("Instead of")} {swap.replaces}). {t("Fits the saved preference and avoids listed ingredient conflicts.")}</p>)}
-              </div>}
-            </> : <p className="dataset-note">{t("Upload and analyze a photo to see estimated nutrition here.")}</p>}
-            <p className="dataset-note">{t("Nutrition and portions are estimates and vary with ingredients and preparation. Check ingredients directly for allergies.")}</p>
+              {imageBusy ? <p className="dataset-note" role="status">{t("Gemini is identifying visible foods. Nutrition and weight are not estimated from the photo.")}</p> : manualFallback ? <>
+                <p>{t("We couldn't identify the food in your photo right now. You can try again or enter the food names manually to continue with nutrition analysis.")}</p>
+                <div className="manual-food-actions">
+                  <button type="button" className="secondary" disabled={!imageFile} onClick={() => analyzeImage()}>{t("Try Again")}</button>
+                  <button type="button" className="primary" onClick={() => { setManualEntryOpen(true); setManualEntryNotice(""); setManualFoodNames(current => current.length ? current : [""]); }}>{t("Enter Foods Manually")}</button>
+                </div>
+                {manualEntryOpen && <div className="manual-food-entry">
+                  <h4>{t("Food items")}</h4>
+                  <div className="confirmed-food-list">
+                    {manualFoodNames.map((name, index) => <div className="confirmed-food-row" key={`manual-${index}`}>
+                      <label>{t("Food name")}<input value={name} onChange={event => setManualFoodNames(current => editManualFoodEntry(current, index, event.target.value))} maxLength={120} aria-label={`${t("Food name")} ${index + 1}`} /></label>
+                      <button type="button" className="icon-button" aria-label={`${t("Remove")} ${name || t("food item")}`} onClick={() => setManualFoodNames(current => removeManualFoodEntry(current, index))}>×</button>
+                    </div>)}
+                  </div>
+                  <button type="button" className="secondary" disabled={manualFoodNames.length >= MAX_MANUAL_FOODS} onClick={() => setManualFoodNames(current => addManualFoodEntry(current))}>{t("Add a food manually")}</button>
+                  {manualEntryNotice && <p role="alert" className="field-error">{t(manualEntryNotice)}</p>}
+                  <div className="manual-food-actions">
+                    <button type="button" className="text-button" onClick={() => setManualEntryOpen(false)}>{t("Return to photo upload")}</button>
+                    <button type="button" className="primary" onClick={() => {
+                      const names = normalizeManualFoodNames(manualFoodNames);
+                      if (!names.length) { setManualEntryNotice("Enter at least one food name to continue."); return; }
+                      setManualFoodNames(names);
+                      setConfirmedFoodNames(names);
+                      setCalculatedMeal(null);
+                      setManualEntryNotice("");
+                      setManualEntryOpen(false);
+                    }}>{t("Confirm foods and look up nutrition")}</button>
+                  </div>
+                  <p className="dataset-note">{t("Each food is searched independently in USDA FoodData Central. Nutrition is calculated only from records and portions you select.")}</p>
+                </div>}
+                {confirmedFoodNames.length > 0 && !manualEntryOpen && <div className="manual-food-confirmed">
+                  <p><strong>{t("Manual food names confirmed")}</strong>: {confirmedFoodNames.join(", ")}</p>
+                  <button type="button" className="text-button" onClick={() => { setManualFoodNames(confirmedFoodNames); setManualEntryOpen(true); }}>{t("Edit food names")}</button>
+                </div>}
+              </> : imageResult ? <>
+                <p>{t("Edit these AI-identified suggestions, add or remove foods, then confirm. The photo cannot establish exact weights.")}</p>
+                <div className="confirmed-food-list">
+                  {imageResult.items.map((item, index) => <div className="confirmed-food-row" key={`${index}-${item.name}`}>
+                    <label>{t("Food name")}<input value={item.name} onChange={event => { setImageResult(current => ({ ...current, items: current.items.map((food, foodIndex) => foodIndex === index ? { ...food, name: event.target.value } : food) })); setConfirmedFoodNames([]); setCalculatedMeal(null); }} maxLength={120} aria-label={`${t("Food name")} ${index + 1}`} /></label>
+                    <button type="button" className="icon-button" aria-label={`${t("Remove")} ${item.name}`} onClick={() => { setImageResult(current => ({ ...current, items: current.items.filter((_, foodIndex) => foodIndex !== index) })); setConfirmedFoodNames([]); setCalculatedMeal(null); }}>×</button>
+                  </div>)}
+                </div>
+                <div className="manual-food-actions">
+                  <button type="button" className="secondary" disabled={imageResult.items.length >= MAX_MANUAL_FOODS} onClick={() => { setImageResult(current => ({ ...current, items: [...current.items, { name: "", ingredients: [] }] })); setConfirmedFoodNames([]); setCalculatedMeal(null); }}>{t("Add a food manually")}</button>
+                  <button type="button" className="primary" disabled={!imageResult.items.some(item => item.name.trim())} onClick={() => { const names = normalizeManualFoodNames(imageResult.items.map(item => item.name)); setConfirmedFoodNames(names); setCalculatedMeal(null); }}>{t("Confirm foods")}</button>
+                </div>
+                {confirmedFoodNames.length > 0 && <p className="dataset-note" role="status">{t("Confirmed foods")}: {confirmedFoodNames.join(", ")}</p>}
+                <p className="dataset-note">{t("Hidden ingredients cannot be confirmed from a photo. Check with the preparer or package, especially for allergies.")}</p>
+              </> : <p className="dataset-note">{t("Analyze a food photo to receive editable food-name suggestions here.")}</p>}
+            </section>
+          </form>
+          <div className="image-analysis-results">
+            <PhotoNutritionResults foodNames={confirmedFoodNames} onMealSaved={refreshHistory} onAnalysisChange={setCalculatedMeal} />
           </div>
         </div>
       </section>
+      <NutritionAnalysisWorkspace onMealSaved={refreshHistory} onAnalysisChange={setCalculatedMeal} />
       <section className="nutrition-summary-section" aria-labelledby="nutrition-summary-title">
         <div className="section-row">
           <h2 id="nutrition-summary-title">{t("Nutrition summary")}</h2>
-          <span className="dataset-note">{t("Approximate estimates")} · {history.length} {t("logged meals")}</span>
+          <span className="dataset-note">{calculatedMeal ? t("From the meal analyzed above") : `${t("Approximate estimates")} · ${history.length} ${t("logged meals")}`}</span>
         </div>
-        {historyLoading ? (
+        {calculatedMeal ? (
+          <div className="card nutrition-card nutrition-summary-card">
+            <div className="nutrition-grid">
+              {summaryNutrients.map(key => <div key={key}><strong>{calculatedMeal.nutrition[key] === null || calculatedMeal.nutrition[key] === undefined ? t("Unavailable") : `${calculatedMeal.nutrition[key]}${key === "calories" ? ` ${t("kcal")}` : ` ${t("g")}`}`}</strong><span>{t(key)}</span></div>)}
+            </div>
+          </div>
+        ) : historyLoading ? (
           <div className="card empty-state">{t("Loading nutrition summary…")}</div>
         ) : history.length > 0 ? (
           <div className="card nutrition-card nutrition-summary-card">
             <div className="nutrition-grid">
-              <div><strong>{nutritionTotals.calories}</strong><span>{t("calories")}</span></div>
-              <div><strong>{nutritionTotals.protein} {t("g")}</strong><span>{t("protein")}</span></div>
-              <div><strong>{nutritionTotals.carbs} {t("g")}</strong><span>{t("carbs")}</span></div>
-              <div><strong>{nutritionTotals.fats} {t("g")}</strong><span>{t("fats")}</span></div>
-              <div><strong>{nutritionTotals.fibre} {t("g")}</strong><span>{t("fibre")}</span></div>
+              {summaryNutrients.map(key => <div key={key}><strong>{nutritionTotals[key] === null ? t("Unavailable") : `${nutritionTotals[key]}${key === "calories" ? ` ${t("kcal")}` : ` ${t("g")}`}`}</strong><span>{t(key)}</span></div>)}
             </div>
-            <NutrientPieChart values={nutritionTotals} title="Logged nutrient totals" />
+            {[
+              nutritionTotals.protein,
+              nutritionTotals.carbs,
+              nutritionTotals.fats,
+              nutritionTotals.fibre,
+            ].every(value => value !== null) ? <NutrientPieChart values={nutritionTotals} title="Logged nutrient totals" /> : <p className="dataset-note">{t("The nutrient chart is unavailable because some saved records do not include every nutrient value.")}</p>}
           </div>
         ) : historyLoadError ? (
           appErrors.includes(historyLoadError) ? null : <Notice notice={{ type: "error", text: historyLoadError }} />
@@ -1914,58 +2006,29 @@ function NutritionPage({ dietaryType, appErrors }) {
           </div>
         )}
       </section>
-      <form className="card inline-form" onSubmit={analyze}>
-        <Notice notice={notice} />
-        <label>{t("Food")}<select value={food} onChange={e => setFood(e.target.value)}>{NUTRITION_FOODS.map(v => <option key={v} value={v}>{t(v)}</option>)}</select></label>
-        <label>{t("Portion (grams)")}<input type="number" min="1" max="10000" value={portion} onChange={e => setPortion(e.target.value)} required /></label>
-        <button className="primary" disabled={busy}>{busy ? t("Analyzing…") : t("Analyze")}</button>
-      </form>
-      {result && (
-        <div className="card nutrition-card">
-          <div className="nutrition-result-illustration" aria-hidden="true">
-            <img src={foodThemeFor(dietaryType) === "non-vegetarian" ? nonVegetarianBowl : vegetarianBowl} alt="" />
-          </div>
-          <div className="nutrition-result-details">
-            <h2>{t(food)} · {portion} {t("g")}</h2>
-            <p className="dataset-note">{t(result.source)}</p>
-            <div className="nutrition-grid">
-              {Object.entries(result.nutrition).map(([key, value]) => <div key={key}><strong>{value}</strong><span>{t(key)}</span></div>)}
-            </div>
-            <NutrientBarChart values={result.nutrition} />
-            {result.alternatives?.length > 0 && (
-              <div className="alternatives-box">
-                <h3>{t("Suggested alternatives")}</h3>
-                <div className="alternatives-list">
-                  {result.alternatives.map(alt => (
-                    <button
-                      key={alt.name}
-                      type="button"
-                      className="alternative-chip"
-                      onClick={() => setFood(alt.name)}
-                    >
-                      <strong>{t(alt.name)}</strong>
-                      <span>{alt.calories} {t("kcal")} · {alt.protein} {t("g")} {t("protein")}</span>
-                      <small>{t(alt.reason)}</small>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <button type="button" className="secondary" onClick={addHistory} disabled={busy}>{t("Add to history")}</button>
-          </div>
-        </div>
-      )}
-
-
     </div>
   );
 }
 
 function formatUtcTimestamp(value, language) {
-  if (!value) return "";
+  const parsed = parseUtcTimestamp(value);
+  return !parsed ? value || "" : parsed.toLocaleString(language, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function formatNutrient(value) {
+  return value === null || value === undefined || value === "" || !Number.isFinite(Number(value)) ? "—" : Number(value);
+}
+
+function parseUtcTimestamp(value) {
+  if (typeof value !== "string" || !value) return null;
   const iso = value.includes("T") ? value : `${value.replace(" ", "T")}Z`;
   const parsed = new Date(iso);
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString(language);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function isSameLocalDay(value, day) {
+  const timestamp = parseUtcTimestamp(value);
+  return Boolean(timestamp && timestamp.getFullYear() === day.getFullYear() && timestamp.getMonth() === day.getMonth() && timestamp.getDate() === day.getDate());
 }
 
 function HistoryPage() {
@@ -1973,6 +2036,7 @@ function HistoryPage() {
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
 
   async function loadHistory() {
     try {
@@ -1995,12 +2059,15 @@ function HistoryPage() {
   }, []);
 
   async function removeEntry(id) {
+    setRemovingId(id);
     setNotice(null);
     try {
       await api(`/app/meal-history/${id}`, { method: "DELETE" });
       await loadHistory();
     } catch (error) {
       setNotice({ type: "error", text: error.message });
+    } finally {
+      setRemovingId(null);
     }
   }
 
@@ -2014,15 +2081,27 @@ function HistoryPage() {
         ) : history.length ? history.map(row => (
           <div className="history-row" key={row.id}>
             <Icon name="clock" className="row-icon" />
-            <div>
+            <div className="history-info">
               <strong>{t(row.meal_name)}</strong>
               <small>{row.portion || t("No portion")} · {formatUtcTimestamp(row.eaten_at, language)}</small>
             </div>
             <div className="history-numbers">
-              <span>{row.calories} {t("kcal")}</span>
-              <span>{row.protein} {t("g")} {t("protein")}</span>
-              <button type="button" className="icon-button" aria-label={`${t("Remove")} ${row.meal_name}`} onClick={() => removeEntry(row.id)}><Icon name="trash" /></button>
+              <span>{formatNutrient(row.calories)} {t("kcal")}</span>
+              <span>{formatNutrient(row.protein)} {t("g")} {t("protein")}</span>
+              <span>{formatNutrient(row.carbs)} {t("g")} {t("carbs")}</span>
+              <span>{formatNutrient(row.fats)} {t("g")} {t("fats")}</span>
+              <span>{formatNutrient(row.sugar)} {t("g")} {t("sugar")}</span>
+              <span>{formatNutrient(row.fibre)} {t("g")} {t("fibre")}</span>
+              <button type="button" className="icon-button" aria-label={`${t("Remove")} ${row.meal_name}`} onClick={() => removeEntry(row.id)} disabled={removingId === row.id}><Icon name="trash" /></button>
             </div>
+            {row.nutritionDetails?.length > 0 && <details className="history-nutrition-details">
+              <summary>{t("Food data source and item breakdown")}</summary>
+              {row.nutritionDetails.map((item, index) => <div className="history-nutrition-detail" key={`${item.fdcId}-${index}`}>
+                <div><strong>{item.foodName}</strong><span>{item.portionDescription} · {item.grams} {t("g")}</span></div>
+                <div>{["calories", "protein", "carbs", "fats", "fibre", "sugar"].map(key => <span key={key}>{t(key)}: {formatNutrient(item.nutrition?.[key])}</span>)}</div>
+                {Number.isInteger(item.fdcId) && <a href={`https://fdc.nal.usda.gov/food/${item.fdcId}`} target="_blank" rel="noreferrer">{t("USDA FoodData Central")} · {item.dataType} · {t("Reference per 100 g")}</a>}
+              </div>)}
+            </details>}
           </div>
         )) : (
           <div className="empty-state"><Icon name="clock" /><span>{t("No meals recorded yet.")}</span></div>
@@ -2180,6 +2259,32 @@ function AssistantPage() {
   ]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [assistantProfile, setAssistantProfile] = useState({ nickname: "", skipped: false });
+  const [nickname, setNickname] = useState("");
+  const [nicknameLoading, setNicknameLoading] = useState(true);
+  const [nicknameSaving, setNicknameSaving] = useState(false);
+  const [showNicknameEditor, setShowNicknameEditor] = useState(false);
+  const assistantTurnCount = useRef(0);
+
+  useEffect(() => {
+    api("/app/assistant-profile").then(data => {
+      setAssistantProfile(data.assistant);
+      setNickname(data.assistant.nickname);
+    }).catch(() => {}).finally(() => setNicknameLoading(false));
+  }, []);
+
+  async function saveNickname(skipped) {
+    setNicknameSaving(true);
+    try {
+      const data = await api("/app/assistant-profile", { method: "PUT", body: JSON.stringify({ nickname, skipped }) });
+      setAssistantProfile(data.assistant);
+      setShowNicknameEditor(false);
+    } catch (error) {
+      setMessages(current => [...current, { role: "error", text: error.message }]);
+    } finally {
+      setNicknameSaving(false);
+    }
+  }
 
   async function submitPrompt(promptText) {
     const text = promptText.trim();
@@ -2188,7 +2293,8 @@ function AssistantPage() {
     setMessages(m => [...m, { role: "user", text }]);
     setBusy(true);
     try {
-      const d = await api("/app/assistant", { method: "POST", body: JSON.stringify({ message: text }) });
+      const d = await api("/app/assistant", { method: "POST", body: JSON.stringify({ message: text, useNickname: assistantTurnCount.current > 0 && assistantTurnCount.current % 3 === 0 }) });
+      assistantTurnCount.current += 1;
       setMessages(m => [...m, { role: "assistant", text: d.reply }]);
     } catch (error) {
       setMessages(m => [...m, { role: "error", text: error.message }]);
@@ -2206,6 +2312,16 @@ function AssistantPage() {
     <div className="page">
       <PageHeader eyebrow="Rule-based assistant" title="Food assistant" />
       <p className="dataset-note assistant-mode-note">{t("Local rule-based assistant — no external AI API is configured.")}</p>
+      {!nicknameLoading && !assistantProfile.nickname && !assistantProfile.skipped && <section className="card assistant-nickname-prompt">
+        <h2>{t("What should I call you?")}</h2>
+        <p>{t("You can save a nickname for a more personal greeting, or skip this step. You can change it later.")}</p>
+        <label>{t("Nickname")}<input value={nickname} onChange={event => setNickname(event.target.value)} maxLength={40} /></label>
+        <button type="button" className="primary" disabled={nicknameSaving || !nickname.trim()} onClick={() => saveNickname(false)}>{t("Save nickname")}</button>
+        <button type="button" className="text-button" disabled={nicknameSaving} onClick={() => saveNickname(true)}>{t("Skip for now")}</button>
+      </section>}
+      {(assistantProfile.nickname || assistantProfile.skipped || showNicknameEditor) && <div className="assistant-nickname-control">
+        {showNicknameEditor ? <><label>{t("Nickname")}<input value={nickname} onChange={event => setNickname(event.target.value)} maxLength={40} /></label><button type="button" className="secondary" disabled={nicknameSaving || !nickname.trim()} onClick={() => saveNickname(false)}>{t("Save nickname")}</button><button type="button" className="text-button" onClick={() => setShowNicknameEditor(false)}>{t("Cancel")}</button></> : <button type="button" className="text-button" onClick={() => setShowNicknameEditor(true)}>{t(assistantProfile.nickname ? "Change nickname" : "Set nickname")}</button>}
+      </div>}
       <div className="assistant-suggestions">
         {ASSISTANT_PROMPTS.map(prompt => (
           <button key={prompt} type="button" className="secondary" onClick={() => submitPrompt(prompt)} disabled={busy}>{t(prompt)}</button>

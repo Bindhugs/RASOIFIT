@@ -105,7 +105,9 @@ db.exec(`
     protein REAL,
     carbs REAL,
     fats REAL,
+    sugar REAL,
     fibre REAL,
+    nutrition_details TEXT NOT NULL DEFAULT '[]',
     eaten_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -115,10 +117,20 @@ db.exec(`
     theme TEXT DEFAULT 'light',
     language TEXT DEFAULT 'en',
     notifications INTEGER DEFAULT 1,
+    assistant_nickname TEXT,
+    assistant_nickname_skipped INTEGER NOT NULL DEFAULT 0,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 `);
+
+const userSettingsColumns = db.prepare("PRAGMA table_info(user_settings)").all();
+if (!userSettingsColumns.some(column => column.name === "assistant_nickname")) {
+  db.exec("ALTER TABLE user_settings ADD COLUMN assistant_nickname TEXT");
+}
+if (!userSettingsColumns.some(column => column.name === "assistant_nickname_skipped")) {
+  db.exec("ALTER TABLE user_settings ADD COLUMN assistant_nickname_skipped INTEGER NOT NULL DEFAULT 0");
+}
 
 const userColumns = db.prepare("PRAGMA table_info(users)").all();
 if (!userColumns.some(column => column.name === "token_version")) {
@@ -133,6 +145,14 @@ if (!profileColumns.some(column => column.name === "living_mode")) {
 const plannerPreferenceColumns = db.prepare("PRAGMA table_info(planner_preferences)").all();
 if (!plannerPreferenceColumns.some(column => column.name === "dietary_type")) {
   db.exec("ALTER TABLE planner_preferences ADD COLUMN dietary_type TEXT NOT NULL DEFAULT ''");
+}
+
+const mealHistoryColumns = db.prepare("PRAGMA table_info(meal_history)").all();
+if (!mealHistoryColumns.some(column => column.name === "sugar")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN sugar REAL");
+}
+if (!mealHistoryColumns.some(column => column.name === "nutrition_details")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN nutrition_details TEXT NOT NULL DEFAULT '[]'");
 }
 
 db.prepare(`

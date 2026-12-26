@@ -254,6 +254,7 @@ export function isDietCompatible(recipe, dietaryType) {
   if (diet === "vegetarian") return recipe.ingredients.every(item => ["Vegetarian", "Vegan"].some(v => nutritionDataset[item]?.diet.includes(v)));
   if (diet === "eggetarian") return recipe.ingredients.every(item => ["Vegan", "Vegetarian", "Eggetarian"].some(v => nutritionDataset[item]?.diet.includes(v)));
   if (diet === "non-vegetarian") return recipe.ingredients.every(item => Boolean(nutritionDataset[item]));
+  if (diet === "no specific preference") return true;
   return false;
 }
 

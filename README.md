@@ -13,20 +13,22 @@ It helps users create personalized diet plans based on their dietary preferences
 - Ingredient-aware Indian recipe recommendations using planner input and saved inventory
 - Meal budgets, preparation estimates, missing ingredients and nutritional estimates
 - Saved meal plans and meal-history tracking
-- Local nutrition lookup and alternative suggestions
-- Food image previews with nutrition estimates based on the user's entered food name
+- USDA FoodData Central nutrition search, serving conversion and meal totals
+- Gemini food identification followed by user-confirmed USDA nutrition lookup
 - Searchable healthy Indian food swaps filtered by profile preferences
 - Green Vegetarian/Vegan, red Non-vegetarian and yellow Eggetarian color themes
-- English, Kannada, Hindi and Tamil language support
+- English, Kannada, Hindi, Tamil and Telugu language support
 - Responsive landing page, dashboard and application layouts
 
 ## Main Limitations
 
-- Food images are not automatically recognized. The browser previews supported
-  image files, while nutrition estimates come from the local dataset using the
-  food name entered by the user.
-- Nutrition and recipe values use a local transparent sample dataset and should
-  be treated as estimates, not clinical measurements.
+- Gemini identifies candidate foods only. Users can edit the list and confirm it;
+  nutrition is then calculated from individually selected USDA records and portions.
+- Nutrition Analysis uses USDA FoodData Central records and portion weights when
+  available. Results are estimates for the selected record, preparation and serving.
+- The Indian Food Composition Tables are not bundled: their publication says
+  electronic storage or reproduction in a product requires written permission
+  from the National Institute of Nutrition.
 - Password-reset email delivery requires SMTP configuration. Without valid SMTP
   environment variables, reset requests return a configuration error and do not
   claim that an email was sent.
@@ -90,6 +92,8 @@ Set `JWT_SECRET` to a long, private random value. The backend also supports:
 | `SMTP_SECURE` | `true` for implicit TLS, otherwise `false` |
 | `SMTP_USER` / `SMTP_PASS` | Optional SMTP credentials |
 | `MAIL_FROM` | Sender address |
+| `FDC_API_KEY` | Backend-only USDA FoodData Central API key for named-food analysis |
+| `FDC_API_URL` | Optional FoodData Central API base URL; defaults to the official API |
 
 For local development, `APP_BASE_URL=http://localhost:5173` is allowed. Production
 password-reset links should use an HTTPS URL. A mail configuration is active only
@@ -168,19 +172,29 @@ RASOIFIT/
 └── README.md
 ```
 
-## Food Image Nutrition Estimate
+## Food Photo Identification and Nutrition Lookup
 
 The Nutrition page accepts JPEG, PNG and WebP images up to 5 MB. It sends the
-photo to Gemini for food identification and estimated portion nutrition.
-Configure `VISION_MODEL=gemini-3.8-flash`, `VISION_API_KEY`, and
+photo to Gemini for food identification only. Users can edit, remove or add food
+names, then choose USDA records and portions before nutrition is calculated.
+An unavailable USDA match does not block other confirmed foods.
+Configure `VISION_MODEL=gemini-3.5-flash-lite`, `VISION_API_KEY`, and
 `VISION_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`
 in the backend environment. Keep the API key out of frontend environment
 variables. Restart the backend after changing configuration. Without valid
-configuration, photo analysis reports an error. The separate food-name lookup
-continues to use the local sample dataset.
+configuration, photo analysis reports an error. Named-food analysis searches
+USDA FoodData Central. Set `FDC_API_KEY` in the backend `.env` file; it is never
+sent to frontend code. USDA FoodData Central is public-domain CC0 data and its
+API key is free. Search is restricted to Foundation, SR Legacy and FNDDS records,
+and results preserve each record's source and data type. Source serving weights
+are used when present. Otherwise, the user enters grams; the app does not assume
+a generic bowl or plate weight. Missing source nutrients remain unavailable
+instead of being changed to zero. Without the key or provider access, named-food
+analysis returns a configuration or provider error and does not fabricate a result.
 
-Photo estimates and inferred ingredients can be inaccurate. Users should
-confirm ingredients directly for allergies and medical dietary requirements.
+Photo identification and inferred visible ingredients can be inaccurate. Hidden
+ingredients cannot be confirmed from a photo. Users should confirm ingredients
+directly for allergies and medical dietary requirements.
 
 ## Demonstration Guide
 
