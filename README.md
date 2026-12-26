@@ -10,22 +10,21 @@ It helps users create personalized diet plans based on their dietary preferences
 - Password reset with hashed, expiring, single-use tokens and rate limiting
 - Personalized profiles with dietary preferences, allergies, health goals and living mode
 - Separate family-member dietary information and restrictions
-- User-scoped kitchen inventory with add, edit and delete operations
-- Ingredient-aware Indian recipe recommendations with allergy and diet filtering
+- Ingredient-aware Indian recipe recommendations using planner input and saved inventory
 - Meal budgets, preparation estimates, missing ingredients and nutritional estimates
 - Saved meal plans and meal-history tracking
 - Local nutrition lookup and alternative suggestions
+- Food image previews with nutrition estimates based on the user's entered food name
 - Searchable healthy Indian food swaps filtered by profile preferences
-- Shopping list management
+- Green Vegetarian/Vegan, red Non-vegetarian and yellow Eggetarian color themes
 - English, Kannada, Hindi and Tamil language support
 - Responsive landing page, dashboard and application layouts
-- Honest image-analysis limitation when no local vision model is configured
 
 ## Main Limitations
 
-- Image recognition is **not active**. The upload endpoint validates the image and
-  returns HTTP 501 with an explicit limitation message; it does not generate
-  fabricated food or nutrient results.
+- Food images are not automatically recognized. The browser previews supported
+  image files, while nutrition estimates come from the local dataset using the
+  food name entered by the user.
 - Nutrition and recipe values use a local transparent sample dataset and should
   be treated as estimates, not clinical measurements.
 - Password-reset email delivery requires SMTP configuration. Without valid SMTP
@@ -169,23 +168,22 @@ RASOIFIT/
 └── README.md
 ```
 
-## Image Analysis Activation
+## Food Image Nutrition Estimate
 
-No external paid image service is required, but a real recognition model must be
-available before image recognition can be enabled. To activate it later, provide
-a locally hosted or explicitly approved vision service, add server-side model or
-API configuration, validate real image data, and replace the honest 501 response
-in `backend/controllers/appController.js`. Do not enable the current endpoint
-until it returns recognized food items and clearly labeled estimated nutrients.
+The Nutrition page accepts JPEG, PNG and WebP images up to 5 MB and displays a
+local preview. Users enter the food name shown in the image; the application
+looks up approximate values in its local nutrition dataset (per 100 g). The
+image is not sent to an external service or automatically recognized. Unknown
+food names are reported when they are not present in the local dataset.
 
 ## Demonstration Guide
 
 1. Start the backend and frontend in separate terminals.
 2. Register a temporary account.
 3. Complete My profile with dietary type, allergies and a living arrangement.
-4. Add two or three kitchen ingredients.
-5. Open Food planner, change meal type and budget, then find meals.
+4. Open Food planner and enter ingredients to match recipes.
+5. Change meal type, budget or the planner-specific dietary preference, then find meals.
 6. Save a meal or add it to meal history.
-7. Open Nutrition to inspect local estimates and try the photo upload limitation.
+7. Open Nutrition to inspect local estimates and try an image preview with a food name.
 8. Switch language in Settings and refresh the page to verify persistence.
 9. Log out and log back in to verify account data and language persistence.

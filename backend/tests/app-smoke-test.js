@@ -94,21 +94,37 @@ try {
     body: JSON.stringify({ foodName: "oats", portionGrams: 50 }),
   });
   if (!Number.isFinite(nutrition.nutrition.calories)) throw new Error("Nutrition calculation failed.");
-  console.log("PASS: Local nutrition calculation");
+  const namedImageFood = await request("/app/nutrition/analyze", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ foodName: "banana", portionGrams: 100 }),
+  });
+  if (namedImageFood.foodName !== "banana" || !Number.isFinite(namedImageFood.nutrition.protein)) {
+    throw new Error("Local nutrition lookup by the user-entered food name failed.");
+  }
+  const unknownFood = await fetch(`${baseUrl}/app/nutrition/analyze`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ foodName: "unknown dish", portionGrams: 100 }),
+  });
+  if (unknownFood.status !== 404) throw new Error("Unknown food names did not return a clear not-found response.");
+  console.log("PASS: Local nutrition calculation and user-entered food-name lookup");
 
-  await request("/app/ingredients", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ name: "tomato", quantity: "4" }),
-  });
+  for (const dietaryType of ["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"]) {
+    await request("/profile/dietary-type", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ dietaryType }),
+    });
+    const savedProfile = await request("/profile", { headers });
+    if (savedProfile.profile.dietary_type !== dietaryType) {
+      throw new Error(`${dietaryType} profile preference did not persist.`);
+    }
+  }
+
+  db.prepare("INSERT INTO ingredients (user_id,name,quantity) VALUES (?,?,?)").run(registered.user.id, "tomato", "4");
   const ingredients = await request("/app/ingredients", { headers });
-  if (!ingredients.ingredients.some(item => item.name === "tomato")) throw new Error("Ingredient persistence failed.");
-  const duplicateIngredient = await fetch(`${baseUrl}/app/ingredients`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ name: " TOMATO ", quantity: "1" }),
-  });
-  if (duplicateIngredient.status !== 409) throw new Error("Duplicate ingredient names were accepted.");
+  if (!ingredients.ingredients.some(item => item.name === "tomato")) throw new Error("The planner could not read saved inventory.");
   const initialPlannerPreferences = await request("/app/planner-preferences", { headers });
   if (initialPlannerPreferences.preferences.availableIngredients.join(",") !== "tomato") {
     throw new Error("The planner did not initialize with the authenticated user's saved inventory.");
@@ -116,17 +132,22 @@ try {
   await request("/app/planner-preferences", {
     method: "PUT",
     headers,
-    body: JSON.stringify({ mealType: "dinner", budget: 45, availableIngredients: ["rice", " Rice ", "tomatoes"] }),
+    body: JSON.stringify({ mealType: "dinner", budget: 45, availableIngredients: ["rice", " Rice ", "tomatoes"], dietaryType: "Vegan" }),
   });
   const savedPlannerPreferences = await request("/app/planner-preferences", { headers });
   if (
     savedPlannerPreferences.preferences.mealType !== "dinner" ||
     savedPlannerPreferences.preferences.budget !== 45 ||
-    savedPlannerPreferences.preferences.availableIngredients.join(",") !== "rice,tomatoes"
+    savedPlannerPreferences.preferences.availableIngredients.join(",") !== "rice,tomatoes" ||
+    savedPlannerPreferences.preferences.dietaryType !== "Vegan"
   ) {
     throw new Error("Planner preferences were not saved or normalized.");
   }
-  console.log("PASS: User-scoped inventory, deduplication and planner preference persistence");
+  const profileAfterPlannerSave = await request("/profile", { headers });
+  if (profileAfterPlannerSave.profile.dietary_type !== "Eggetarian") {
+    throw new Error("Changing the planner dietary preference overwrote the saved profile preference.");
+  }
+  console.log("PASS: User-scoped planner inventory and preference persistence");
 
   await request("/app/settings", {
     method: "PUT",
@@ -146,6 +167,12 @@ try {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` },
   });
   if (loginSettings.settings.language !== "ta") throw new Error("Language preference did not survive a subsequent login.");
+  const loginProfile = await request("/profile", {
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` },
+  });
+  if (loginProfile.profile.dietary_type !== "Eggetarian") {
+    throw new Error("Eggetarian preference did not survive a subsequent login.");
+  }
   const invalidLanguage = await fetch(`${baseUrl}/app/settings`, {
     method: "PUT",
     headers,
@@ -162,11 +189,7 @@ try {
   });
   userIds.push(secondUser.user.id);
   const secondHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${secondUser.token}` };
-  await request("/app/ingredients", {
-    method: "POST",
-    headers: secondHeaders,
-    body: JSON.stringify({ name: "banana" }),
-  });
+  db.prepare("INSERT INTO ingredients (user_id,name) VALUES (?,?)").run(secondUser.user.id, "banana");
   const secondInventory = await request("/app/ingredients", { headers: secondHeaders });
   const firstInventory = await request("/app/ingredients", { headers });
   const secondPlannerPreferences = await request("/app/planner-preferences", { headers: secondHeaders });
@@ -180,17 +203,6 @@ try {
     throw new Error("Ingredient inventories were not isolated between users.");
   }
   console.log("PASS: Ingredient inventories are isolated between accounts");
-
-  const tomatoRecord = firstInventory.ingredients[0];
-  await request(`/app/ingredients/${tomatoRecord.id}`, {
-    method: "PATCH",
-    headers,
-    body: JSON.stringify({ name: "tomato", quantity: "6 pcs" }),
-  });
-  const updatedInventory = await request("/app/ingredients", { headers });
-  if (updatedInventory.ingredients[0].quantity !== "6 pcs") {
-    throw new Error("Ingredient editing did not update quantity.");
-  }
 
   const savedPlan = await request("/app/meal-plans", {
     method: "POST",
@@ -207,23 +219,17 @@ try {
     throw new Error("Nutrition alternatives did not respect user dietary/allergy profile.");
   }
 
-  const badImage = await fetch(`${baseUrl}/app/nutrition/analyze-image`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ fileName: "doc.pdf", mimeType: "application/pdf", fileSize: 1024 }),
-  });
-  if (badImage.status !== 400) throw new Error("Invalid image upload type was accepted.");
-
-  const validImage = await fetch(`${baseUrl}/app/nutrition/analyze-image`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ fileName: "meal.jpg", mimeType: "image/jpeg", fileSize: 2048 }),
-  });
-  const validImageBody = await validImage.json();
-  if (validImage.status !== 501 || validImageBody.configured !== false) {
-    throw new Error("Unconfigured food image recognition did not return an honest 501 limitation response.");
+  const removedRoutes = await Promise.all([
+    fetch(`${baseUrl}/app/shopping`, { headers }),
+    fetch(`${baseUrl}/app/nutrition/analyze-image`, { method: "POST", headers }),
+    fetch(`${baseUrl}/app/ingredients`, { method: "POST", headers }),
+    fetch(`${baseUrl}/app/ingredients/1`, { method: "PATCH", headers }),
+    fetch(`${baseUrl}/app/ingredients/1`, { method: "DELETE", headers }),
+  ]);
+  if (removedRoutes.some(response => response.status !== 404)) {
+    throw new Error("A removed feature API route is still accessible.");
   }
-  console.log("PASS: Ingredient edit, meal plan CRUD, nutrition alternatives and honest image upload validation");
+  console.log("PASS: Planner inventory read, meal plan CRUD, nutrition alternatives and removed feature API routes");
 
   console.log("\nAll application smoke tests passed!");
 } catch (error) {

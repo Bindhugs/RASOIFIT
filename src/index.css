@@ -127,6 +127,74 @@
   --hero-stage-shadow: 0 24px 54px rgba(0, 0, 0, .34);
 }
 
+:root[data-food-theme="eggetarian"] {
+  color-scheme: light;
+  --background: #fffdf5;
+  --surface: #fff;
+  --text: #29271f;
+  --muted: #665f4d;
+  --green: #e5b000;
+  --green-dark: #9a7300;
+  --green-pale: #fff3c4;
+  --border: #eddfa8;
+  --shadow: 0 18px 48px rgba(126, 97, 12, .14);
+  --card-shadow: 0 9px 26px rgba(126, 97, 12, .08);
+  --button-bg: #e8b600;
+  --button-hover: #c99c00;
+  --button-shadow: 0 8px 20px rgba(201, 156, 0, .24);
+  --focus-shadow: rgba(201, 156, 0, .2);
+  --theme-accent: #ffd44f;
+  --chart-protein: #d4a000;
+  --chart-carbs: #f2cf57;
+  --chart-fats: #ed9348;
+  --button-text: #342900;
+  --surface-overlay: rgba(255, 255, 255, .94);
+  --placeholder: #706957;
+  --success-bg: #edf4df;
+  --success-text: #405b25;
+  --error-bg: #f8e9e3;
+  --error-text: #8d3529;
+  --warning-text: #8a442a;
+  --landing-background: #fff8df;
+  --auth-glow: rgba(255, 226, 130, .45);
+  --hero-stage-background: radial-gradient(circle at 70% 34%, #fff4c9 0, #ffec9f 46%, #f5d456 100%);
+  --hero-stage-shadow: 0 24px 54px rgba(126, 97, 12, .2);
+}
+
+:root[data-theme="dark"][data-food-theme="eggetarian"] {
+  color-scheme: dark;
+  --background: #211f17;
+  --surface: #2b291f;
+  --text: #f4f0df;
+  --muted: #cec5a7;
+  --green: #f2cf57;
+  --green-dark: #ffe17e;
+  --green-pale: #433b21;
+  --border: #5e512b;
+  --shadow: 0 18px 48px rgba(0, 0, 0, .34);
+  --card-shadow: 0 7px 22px rgba(0, 0, 0, .2);
+  --button-bg: #a98500;
+  --button-hover: #be9a0c;
+  --button-shadow: 0 8px 20px rgba(0, 0, 0, .25);
+  --focus-shadow: rgba(242, 207, 87, .24);
+  --theme-accent: #8a7029;
+  --chart-protein: #f2cf57;
+  --chart-carbs: #d2aa35;
+  --chart-fats: #dc9253;
+  --button-text: #fff8dc;
+  --surface-overlay: rgba(43, 41, 31, .94);
+  --placeholder: #c7bd9c;
+  --success-bg: #2c3b25;
+  --success-text: #d2e5ad;
+  --error-bg: #482b27;
+  --error-text: #ffd1c6;
+  --warning-text: #ffd0a8;
+  --landing-background: #292516;
+  --auth-glow: rgba(134, 111, 42, .3);
+  --hero-stage-background: radial-gradient(circle at 70% 34%, #765f27 0, #51451f 46%, #35301d 100%);
+  --hero-stage-shadow: 0 24px 54px rgba(0, 0, 0, .34);
+}
+
 * {
   box-sizing: border-box;
 }

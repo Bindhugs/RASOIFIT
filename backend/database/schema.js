@@ -74,6 +74,7 @@ db.exec(`
     meal_type TEXT NOT NULL DEFAULT 'breakfast',
     budget REAL NOT NULL DEFAULT 100,
     available_ingredients TEXT NOT NULL DEFAULT '[]',
+    dietary_type TEXT NOT NULL DEFAULT '',
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -109,16 +110,6 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 
-  CREATE TABLE IF NOT EXISTS shopping_lists (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER NOT NULL,
-    name TEXT NOT NULL,
-    quantity TEXT,
-    is_checked INTEGER DEFAULT 0,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  );
-
   CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER PRIMARY KEY,
     theme TEXT DEFAULT 'light',
@@ -137,6 +128,11 @@ if (!userColumns.some(column => column.name === "token_version")) {
 const profileColumns = db.prepare("PRAGMA table_info(user_profiles)").all();
 if (!profileColumns.some(column => column.name === "living_mode")) {
   db.exec("ALTER TABLE user_profiles ADD COLUMN living_mode TEXT NOT NULL DEFAULT 'Single mode'");
+}
+
+const plannerPreferenceColumns = db.prepare("PRAGMA table_info(planner_preferences)").all();
+if (!plannerPreferenceColumns.some(column => column.name === "dietary_type")) {
+  db.exec("ALTER TABLE planner_preferences ADD COLUMN dietary_type TEXT NOT NULL DEFAULT ''");
 }
 
 db.prepare(`

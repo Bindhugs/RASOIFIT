@@ -69,50 +69,6 @@ export function listIngredients(req, res) {
   res.json({ success: true, ingredients: rows });
 }
 
-export function saveIngredient(req, res) {
-  const { name, quantity, category } = req.body;
-  if (typeof name !== "string" || !name.trim()) return res.status(400).json({ success: false, message: "Ingredient name is required." });
-  if ((quantity !== undefined && typeof quantity !== "string") || (category !== undefined && typeof category !== "string")) {
-    return res.status(400).json({ success: false, message: "Ingredient quantity and category must be text." });
-  }
-  const cleanName = name.trim().replace(/\s+/g, " ");
-  const duplicate = db.prepare("SELECT name FROM ingredients WHERE user_id=?").all(req.user.id)
-    .some(item => normalizeIngredient(item.name) === normalizeIngredient(cleanName));
-  if (duplicate) return res.status(409).json({ success: false, message: "This ingredient is already in your kitchen inventory." });
-  db.prepare("INSERT INTO ingredients (user_id,name,quantity,category) VALUES (?,?,?,?)").run(req.user.id, cleanName, quantity?.trim() || "", category?.trim() || "");
-  res.status(201).json({ success: true, message: "Ingredient added." });
-}
-
-export function updateIngredient(req, res) {
-  const ingredientId = Number(req.params.id);
-  const owned = db.prepare("SELECT id FROM ingredients WHERE id=? AND user_id=?").get(ingredientId, req.user.id);
-  if (!owned) return res.status(404).json({ success: false, message: "Ingredient not found." });
-  const { name, quantity, category } = req.body || {};
-  if (typeof name !== "string" || !name.trim()) {
-    return res.status(400).json({ success: false, message: "Ingredient name is required." });
-  }
-  if ((quantity !== undefined && typeof quantity !== "string") || (category !== undefined && typeof category !== "string")) {
-    return res.status(400).json({ success: false, message: "Ingredient quantity and category must be text." });
-  }
-  const cleanName = name.trim().replace(/\s+/g, " ");
-  const duplicate = db.prepare("SELECT id, name FROM ingredients WHERE user_id=? AND id != ?").all(req.user.id, ingredientId)
-    .some(item => normalizeIngredient(item.name) === normalizeIngredient(cleanName));
-  if (duplicate) return res.status(409).json({ success: false, message: "This ingredient is already in your kitchen inventory." });
-  db.prepare("UPDATE ingredients SET name=?, quantity=?, category=? WHERE id=? AND user_id=?").run(
-    cleanName,
-    quantity?.trim() || "",
-    category?.trim() || "",
-    ingredientId,
-    req.user.id,
-  );
-  res.json({ success: true, message: "Ingredient updated." });
-}
-
-export function deleteIngredient(req, res) {
-  db.prepare("DELETE FROM ingredients WHERE id=? AND user_id=?").run(req.params.id, req.user.id);
-  res.json({ success: true, message: "Ingredient removed." });
-}
-
 export function getRecommendations(req, res) {
   const { mealType, budget, availableIngredients = [], dietaryType, includeFamily = false } = req.body;
   if (!Array.isArray(availableIngredients) || !availableIngredients.every(item => typeof item === "string")) {
@@ -150,7 +106,8 @@ export function getRecommendations(req, res) {
 }
 
 export function getPlannerPreferences(req, res) {
-  const preferences = db.prepare("SELECT meal_type,budget,available_ingredients FROM planner_preferences WHERE user_id=?").get(req.user.id);
+  const preferences = db.prepare("SELECT meal_type,budget,available_ingredients,dietary_type FROM planner_preferences WHERE user_id=?").get(req.user.id);
+  const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
   if (preferences) {
     return res.json({
       success: true,
@@ -158,6 +115,7 @@ export function getPlannerPreferences(req, res) {
         mealType: preferences.meal_type,
         budget: preferences.budget,
         availableIngredients: jsonArray(preferences.available_ingredients),
+        dietaryType: preferences.dietary_type || profile?.dietary_type || "Vegetarian",
       },
     });
   }
@@ -168,6 +126,7 @@ export function getPlannerPreferences(req, res) {
       mealType: "breakfast",
       budget: 100,
       availableIngredients: inventory.map(item => item.name),
+      dietaryType: profile?.dietary_type || "Vegetarian",
     },
   });
 }
@@ -193,15 +152,24 @@ export function savePlannerPreferences(req, res) {
       normalizedIngredients.push(name);
     }
   }
+  const existing = db.prepare("SELECT dietary_type FROM planner_preferences WHERE user_id=?").get(req.user.id);
+  const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
+  const dietaryType = req.body?.dietaryType === undefined
+    ? existing?.dietary_type || profile?.dietary_type || "Vegetarian"
+    : req.body.dietaryType;
+  if (!["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"].includes(dietaryType)) {
+    return res.status(400).json({ success: false, message: "Choose a valid planner dietary type." });
+  }
   db.prepare(`
-    INSERT INTO planner_preferences (user_id,meal_type,budget,available_ingredients)
-    VALUES (?,?,?,?)
+    INSERT INTO planner_preferences (user_id,meal_type,budget,available_ingredients,dietary_type)
+    VALUES (?,?,?,?,?)
     ON CONFLICT(user_id) DO UPDATE SET
       meal_type=excluded.meal_type,
       budget=excluded.budget,
       available_ingredients=excluded.available_ingredients,
+      dietary_type=excluded.dietary_type,
       updated_at=CURRENT_TIMESTAMP
-  `).run(req.user.id, mealType, Number(budget), JSON.stringify(normalizedIngredients));
+  `).run(req.user.id, mealType, Number(budget), JSON.stringify(normalizedIngredients), dietaryType);
   res.json({ success: true, message: "Planner preferences saved." });
 }
 
@@ -267,60 +235,6 @@ export function analyzeFood(req, res) {
     alternatives,
     source: "Local transparent sample dataset (approximate per provided portion)",
   });
-}
-
-const SUPPORTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024;
-
-export function analyzeFoodImage(req, res) {
-  const { fileName, mimeType, fileSize } = req.body || {};
-  if (typeof fileName !== "string" || !fileName.trim()) {
-    return res.status(400).json({ success: false, message: "Select a food image file first." });
-  }
-  if (!SUPPORTED_IMAGE_TYPES.includes(mimeType)) {
-    return res.status(400).json({ success: false, message: "Upload a valid JPEG, PNG, or WebP image." });
-  }
-  if (!Number.isFinite(Number(fileSize)) || Number(fileSize) <= 0 || Number(fileSize) > MAX_IMAGE_SIZE_BYTES) {
-    return res.status(400).json({ success: false, message: "Image size must be greater than 0 and up to 5 MB." });
-  }
-  return res.status(501).json({
-    success: false,
-    configured: false,
-    message: "Automated food image recognition is not configured in this local environment. No vision AI model is connected; please select the food in the local nutrition lookup for approximate estimates.",
-  });
-}
-
-export function listShopping(req, res) {
-  const rows = db.prepare("SELECT * FROM shopping_lists WHERE user_id=? ORDER BY created_at DESC").all(req.user.id);
-  res.json({ success: true, items: rows });
-}
-
-export function saveShopping(req, res) {
-  const { name, quantity, items } = req.body;
-  const insert = db.prepare("INSERT INTO shopping_lists (user_id,name,quantity) VALUES (?,?,?)");
-  if (Array.isArray(items)) {
-    const validItems = items.map(item => (typeof item === "string" ? item.trim() : "")).filter(Boolean);
-    if (!validItems.length) {
-      return res.status(400).json({ success: false, message: "Enter at least one shopping list item." });
-    }
-    const transaction = db.transaction(() => validItems.forEach(item => insert.run(req.user.id, item, "")));
-    transaction();
-  } else if (name?.trim()) {
-    insert.run(req.user.id, name.trim(), quantity?.trim() || "");
-  } else {
-    return res.status(400).json({ success: false, message: "Item name is required." });
-  }
-  res.status(201).json({ success: true, message: "Shopping list updated." });
-}
-
-export function updateShopping(req, res) {
-  db.prepare("UPDATE shopping_lists SET is_checked=? WHERE id=? AND user_id=?").run(req.body.isChecked ? 1 : 0, req.params.id, req.user.id);
-  res.json({ success: true });
-}
-
-export function deleteShopping(req, res) {
-  db.prepare("DELETE FROM shopping_lists WHERE id=? AND user_id=?").run(req.params.id, req.user.id);
-  res.json({ success: true });
 }
 
 export function getSettings(req, res) {
