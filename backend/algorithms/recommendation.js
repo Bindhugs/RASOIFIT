@@ -253,7 +253,31 @@ export function isDietCompatible(recipe, dietaryType) {
   if (diet === "vegan") return recipe.ingredients.every(item => nutritionDataset[item]?.diet.includes("Vegan"));
   if (diet === "vegetarian") return recipe.ingredients.every(item => ["Vegetarian", "Vegan"].some(v => nutritionDataset[item]?.diet.includes(v)));
   if (diet === "eggetarian") return recipe.ingredients.every(item => ["Vegan", "Vegetarian", "Eggetarian"].some(v => nutritionDataset[item]?.diet.includes(v)));
-  return true;
+  if (diet === "non-vegetarian") return recipe.ingredients.every(item => Boolean(nutritionDataset[item]));
+  return false;
+}
+
+export function findFoodWarnings(ingredients, { dietaryType = "", allergies = [], restrictions = [] } = {}) {
+  const warnings = [];
+  for (const ingredient of ingredients) {
+    const allergy = allergies.find(item => ingredientsOverlap(ingredient, item));
+    const restriction = restrictions.find(item => restrictionBlocksIngredient(ingredient, item));
+    if (allergy) warnings.push(`${ingredient} may conflict with your ${allergy} allergy.`);
+    if (restriction) warnings.push(`${ingredient} may conflict with your ${restriction} restriction.`);
+    const key = normalizeIngredient(ingredient);
+    const known = nutritionDataset[key];
+    const animal = /\b(gelatin|ghee|lard|fish|seafood|beef|pork|mutton|meat|shrimp|prawn|chicken)\b/i.test(ingredient);
+    const honey = /\bhoney\b/i.test(ingredient);
+    const egg = /\beggs?\b/i.test(ingredient);
+    const dairy = /\b(butter|cream|cheese|ghee|milk|paneer|yogurt|curd)\b/i.test(ingredient);
+    const diet = normalize(dietaryType);
+    if ((diet === "vegan" && (animal || honey || dairy || egg || (known && !known.diet.includes("Vegan")))) ||
+        (diet === "vegetarian" && (animal || egg)) ||
+        (diet === "eggetarian" && animal)) {
+      warnings.push(`${ingredient} may not fit your ${dietaryType} preference.`);
+    }
+  }
+  return [...new Set(warnings)];
 }
 
 function restrictionBlocksIngredient(ingredient, restriction) {
@@ -322,7 +346,11 @@ export function recommendMeals({
         score: Math.round((matchRate * 60 + budgetFit * 25 + (recipe.ingredients.length >= 3 ? 10 : 5) + healthGoalBonus(healthGoal, nutrition) + livingArrangementBonus(livingArrangement, recipe.prepTime)) * 10) / 10,
       };
     })
-    .filter(recipe => recipe.availableIngredients.length > 0)
+    .filter(recipe => {
+      const staples = new Set(["water", "salt", "oil", "cumin", "turmeric", "chili powder", "green chili", "coriander leaves", "curry leaves"]);
+      const core = recipe.ingredients.filter(item => !staples.has(item));
+      return core.length && core.filter(item => available.has(normalize(item))).length >= Math.ceil(core.length / 3);
+    })
     .sort((a, b) => b.score - a.score);
 }
 
@@ -347,7 +375,7 @@ export function getAnalyzableFoods() {
   return [...ANALYZABLE_FOODS];
 }
 
-export function suggestAlternatives(foodName, { dietaryType = "", allergies = [] } = {}) {
+export function suggestAlternatives(foodName, { dietaryType = "", allergies = [], restrictions = [] } = {}) {
   const current = normalizeIngredient(foodName);
   const currentData = nutritionDataset[current];
   if (!currentData) return [];
@@ -356,6 +384,7 @@ export function suggestAlternatives(foodName, { dietaryType = "", allergies = []
     .filter(item => item !== current)
     .filter(item => isFoodDietCompatible(item, dietaryType))
     .filter(item => !allergies.some(allergy => ingredientsOverlap(item, allergy)))
+    .filter(item => !restrictions.some(restriction => restrictionBlocksIngredient(item, restriction)))
     .map(item => {
       const data = nutritionDataset[item];
       let reason = "Balanced everyday option";

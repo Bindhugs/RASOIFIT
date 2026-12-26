@@ -16,6 +16,7 @@ const PORT = process.env.PORT || 3000;
 
 // Middleware
 app.use(cors());
+app.use("/api/app/nutrition/analyze-image", express.json({ limit: "7mb" }));
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);

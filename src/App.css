@@ -42,17 +42,22 @@
 
 .brand {
   border: 0;
-  padding: 8px 0;
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: none;
   color: var(--text);
-  font-size: 22px;
-  font-weight: 900;
-  letter-spacing: -1px;
   cursor: pointer;
 }
 
-.brand span {
-  color: var(--green);
+.brand img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
 }
 
 button {
@@ -870,8 +875,8 @@ label {
   margin: 0;
   padding: 15px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
   gap: 14px;
   border: 1px solid var(--border);
   border-radius: 11px;
@@ -880,20 +885,19 @@ label {
   transition: background-color .18s ease, border-color .18s ease;
 }
 
-.family-member-card > legend {
-  grid-column: 1;
-  grid-row: 1;
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
+.family-member-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
 
-.family-member-card > .text-button {
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
+.family-member-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.family-member-heading .text-button {
   white-space: nowrap;
   min-height: 36px;
   padding: 7px 10px;
@@ -1681,14 +1685,6 @@ textarea:focus {
     padding: 13px;
   }
 
-  .family-member-card > legend {
-    grid-column: 1;
-  }
-
-  .family-member-card > .text-button {
-    grid-column: 2;
-  }
-
   .form-grid > button,
   .planner-form > button {
     width: 100%;
@@ -1791,7 +1787,8 @@ textarea:focus {
   }
 
   .brand {
-    font-size: 19px;
+    width: 42px;
+    height: 42px;
   }
 
   .hero-section,
@@ -1992,7 +1989,7 @@ textarea:focus {
 }
 
 .image-analysis-card {
-  margin-top: 18px;
+  margin-bottom: 22px;
   padding: 24px;
 }
 
@@ -2556,6 +2553,20 @@ textarea:focus {
   object-fit: contain;
   border-radius: 8px;
   background: var(--surface);
+}
+
+.image-analysis-photo .primary {
+  margin-top: auto;
+}
+
+.image-calories {
+  margin: 14px 0;
+  color: var(--green-dark);
+  font-size: 18px;
+}
+
+.image-calories strong {
+  font-size: 30px;
 }
 
 .image-analysis-results h3 {

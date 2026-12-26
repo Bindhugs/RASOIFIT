@@ -170,11 +170,17 @@ RASOIFIT/
 
 ## Food Image Nutrition Estimate
 
-The Nutrition page accepts JPEG, PNG and WebP images up to 5 MB and displays a
-local preview. Users enter the food name shown in the image; the application
-looks up approximate values in its local nutrition dataset (per 100 g). The
-image is not sent to an external service or automatically recognized. Unknown
-food names are reported when they are not present in the local dataset.
+The Nutrition page accepts JPEG, PNG and WebP images up to 5 MB. It sends the
+photo to Gemini for food identification and estimated portion nutrition.
+Configure `VISION_MODEL=gemini-3.8-flash`, `VISION_API_KEY`, and
+`VISION_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`
+in the backend environment. Keep the API key out of frontend environment
+variables. Restart the backend after changing configuration. Without valid
+configuration, photo analysis reports an error. The separate food-name lookup
+continues to use the local sample dataset.
+
+Photo estimates and inferred ingredients can be inaccurate. Users should
+confirm ingredients directly for allergies and medical dietary requirements.
 
 ## Demonstration Guide
 
@@ -184,6 +190,6 @@ food names are reported when they are not present in the local dataset.
 4. Open Food planner and enter ingredients to match recipes.
 5. Change meal type, budget or the planner-specific dietary preference, then find meals.
 6. Save a meal or add it to meal history.
-7. Open Nutrition to inspect local estimates and try an image preview with a food name.
+7. Open Nutrition to analyze a food photo with the configured vision service.
 8. Switch language in Settings and refresh the page to verify persistence.
 9. Log out and log back in to verify account data and language persistence.

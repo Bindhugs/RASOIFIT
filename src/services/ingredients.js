@@ -30,6 +30,14 @@ export function parseIngredientInput(value) {
     .filter(Boolean);
 }
 
+export function replaceIngredient(ingredients, index, value) {
+  return uniqueIngredients([
+    ...ingredients.slice(0, index),
+    ...parseIngredientInput(value),
+    ...ingredients.slice(index + 1),
+  ]);
+}
+
 export function uniqueIngredients(ingredients) {
   const seen = new Set();
   return ingredients.filter(ingredient => {

@@ -219,17 +219,21 @@ try {
     throw new Error("Nutrition alternatives did not respect user dietary/allergy profile.");
   }
 
-  const removedRoutes = await Promise.all([
+  const checkedRoutes = await Promise.all([
     fetch(`${baseUrl}/app/shopping`, { headers }),
-    fetch(`${baseUrl}/app/nutrition/analyze-image`, { method: "POST", headers }),
+    fetch(`${baseUrl}/app/nutrition/analyze-image`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ image: "data:image/gif;base64,R0lGODlh" }),
+    }),
     fetch(`${baseUrl}/app/ingredients`, { method: "POST", headers }),
     fetch(`${baseUrl}/app/ingredients/1`, { method: "PATCH", headers }),
     fetch(`${baseUrl}/app/ingredients/1`, { method: "DELETE", headers }),
   ]);
-  if (removedRoutes.some(response => response.status !== 404)) {
-    throw new Error("A removed feature API route is still accessible.");
+  if (checkedRoutes[0].status !== 404 || checkedRoutes[1].status !== 400 || checkedRoutes.slice(2).some(response => response.status !== 404)) {
+    throw new Error("Image analysis route validation or removed feature API route checks failed.");
   }
-  console.log("PASS: Planner inventory read, meal plan CRUD, nutrition alternatives and removed feature API routes");
+  console.log("PASS: Planner inventory read, meal plan CRUD, nutrition alternatives, image upload validation and removed feature API routes");
 
   console.log("\nAll application smoke tests passed!");
 } catch (error) {

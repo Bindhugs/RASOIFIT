@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
 import { api, clearSession, getToken, setSession } from "./services/api";
 import { languageNames, useTranslation } from "./i18n";
-import { parseIngredientInput, uniqueIngredients } from "./services/ingredients";
+import { parseIngredientInput, uniqueIngredients, replaceIngredient } from "./services/ingredients";
 import { foodSwapCategories, foodSwaps, getLocalizedFoodSwap } from "./services/foodSwaps";
 import vegetarianBowl from "./assets/food/vegetarian-bowl-illustration.svg";
 import nonVegetarianBowl from "./assets/food/non-vegetarian-bowl-illustration.svg";
@@ -291,7 +291,7 @@ function App() {
     return (
       <div className="onboarding-shell">
         <header className="landing-nav">
-          <button className="brand" onClick={() => go("dashboard")}>RASOI<span>FIT</span></button>
+          <button className="brand" aria-label="RASOIFIT" onClick={() => go("dashboard")}><img src="/logo.png" alt="" /></button>
           <div>
             <button className="theme-toggle" onClick={toggleTheme} aria-label={t("Toggle theme")}>{t(theme === "light" ? "Dark mode" : "Light mode")}</button>
             <button className="secondary" onClick={logout}>{t("Log out")}</button>
@@ -324,7 +324,7 @@ function App() {
     <div className="app-shell">
       {mobileNavOpen && <button className="nav-backdrop" aria-label={t("Close navigation")} onClick={() => setMobileNavOpen(false)} />}
       <aside className={`sidebar ${mobileNavOpen ? "open" : ""}`}>
-        <button className="brand" onClick={() => go("dashboard")}>RASOI<span>FIT</span></button>
+        <button className="brand" aria-label="RASOIFIT" onClick={() => go("dashboard")}><img src="/logo.png" alt="" /></button>
         <nav>
           {navItems.map(([key, label, icon]) => <button key={key} className={route === key ? "active" : ""} onClick={() => { go(key); setMobileNavOpen(false); }}><Icon name={icon} className="nav-icon" /><span>{t(label)}</span></button>)}
         </nav>
@@ -378,7 +378,7 @@ function LandingPage({ go, theme, setTheme, dietaryType, setDietaryType }) {
   return (
     <div className="landing">
       <nav className="landing-nav">
-        <button className="brand" onClick={() => go("home")}>RASOI<span>FIT</span></button>
+        <button className="brand" aria-label="RASOIFIT" onClick={() => go("home")}><img src="/logo.png" alt="" /></button>
         <div>
           <button className="theme-toggle" onClick={() => setTheme(theme === "light" ? "dark" : "light")} aria-label={t("Toggle theme")}>{t(theme === "light" ? "Dark mode" : "Light mode")}</button>
           <button className="secondary" onClick={() => go("login")}>{t("Log in")}</button>
@@ -476,7 +476,7 @@ function AuthPage({ mode, go, onAuth }) {
   }
   return (
     <div className="auth-page">
-      <button className="brand auth-brand" onClick={() => go("home")}>RASOI<span>FIT</span></button>
+      <button className="brand auth-brand" aria-label="RASOIFIT" onClick={() => go("home")}><img src="/logo.png" alt="" /></button>
       <div className="auth-layout">
         <section className="auth-story">
             <p className="eyebrow">{t("A better rhythm for eating well")}</p>
@@ -526,7 +526,7 @@ function ForgotPasswordPage({ go }) {
 
   return (
     <div className="auth-page">
-      <button className="brand auth-brand" onClick={() => go("home")}>RASOI<span>FIT</span></button>
+      <button className="brand auth-brand" aria-label="RASOIFIT" onClick={() => go("home")}><img src="/logo.png" alt="" /></button>
       <div className="auth-layout">
         <section className="auth-story">
           <p className="eyebrow">{t("Account recovery")}</p>
@@ -599,7 +599,7 @@ function ResetPasswordPage({ go }) {
 
   return (
     <div className="auth-page">
-      <button className="brand auth-brand" onClick={() => go("home")}>RASOI<span>FIT</span></button>
+      <button className="brand auth-brand" aria-label="RASOIFIT" onClick={() => go("home")}><img src="/logo.png" alt="" /></button>
       <div className="auth-layout">
         <section className="auth-story">
           <p className="eyebrow">{t("Account recovery")}</p>
@@ -1088,9 +1088,11 @@ function ProfilePage({
               {familyMembers.map((member, index) => {
                 const prefix = `family-${index}`;
                 return (
-                  <fieldset className="family-member-card" key={member.id || `new-${index}`}>
-                    <legend>{t("Family member")} {index + 1}</legend>
-                    <button type="button" className="text-button" onClick={() => removeFamilyMember(index)} disabled={familyMembers.length <= 1}>{t("Remove")}</button>
+                  <section className="family-member-card" key={member.id || `new-${index}`} aria-label={`${t("Family member")} ${index + 1}`}>
+                    <div className="family-member-heading">
+                      <h3>{t("Family member")} {index + 1}</h3>
+                      <button type="button" className="text-button" onClick={() => removeFamilyMember(index)} disabled={familyMembers.length <= 1}>{t("Remove")}</button>
+                    </div>
                     <div className="family-member-fields">
                       <FormField id={`${prefix}-name`} label="Name" required error={errors[`${prefix}-name`]}>
                         <input id={`${prefix}-name`} value={member.name} onChange={event => setFamilyField(index, "name", event.target.value)} required aria-invalid={Boolean(errors[`${prefix}-name`])} aria-describedby={errors[`${prefix}-name`] ? `${prefix}-name-error` : undefined} />
@@ -1116,7 +1118,7 @@ function ProfilePage({
                         <input id={`${prefix}-restrictions`} value={member.restrictions} onChange={event => setFamilyField(index, "restrictions", event.target.value)} placeholder={t("Separate items with commas")} />
                       </FormField>
                     </div>
-                  </fieldset>
+                  </section>
                 );
               })}
             </div>
@@ -1144,7 +1146,7 @@ function PlannerPage({ dietaryType, dietaryReady }) {
   const [editingIndex, setEditingIndex] = useState(-1);
   const [editingValue, setEditingValue] = useState("");
   const [meals, setMeals] = useState([]);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [hasSearched, setHasSearched] = useState(true);
   const [searchVersion, setSearchVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -1191,19 +1193,25 @@ function PlannerPage({ dietaryType, dietaryReady }) {
 
   useEffect(() => {
     if (!hydrated || !Number.isFinite(Number(budget)) || Number(budget) < 1) return undefined;
-    api("/app/planner-preferences", {
+    const timer = setTimeout(() => api("/app/planner-preferences", {
       method: "PUT",
       keepalive: true,
       body: JSON.stringify({ mealType, budget: Number(budget), availableIngredients: ingredients, dietaryType: plannerDietaryType }),
-    }).catch(error => setNotice({ type: "error", text: error.message }));
-    return undefined;
+    }).catch(error => setNotice({ type: "error", text: error.message })), 300);
+    return () => clearTimeout(timer);
   }, [hydrated, mealType, budget, ingredients, plannerDietaryType]);
 
   useEffect(() => {
     if (!hydrated || !hasSearched) return undefined;
-    if (!Number.isFinite(Number(budget)) || Number(budget) < 1) return undefined;
     let active = true;
     const timer = setTimeout(async () => {
+      setMeals([]);
+      setNotice(null);
+      if (!Number.isFinite(Number(budget)) || Number(budget) < 1) {
+        setBusy(false);
+        setNotice({ type: "error", text: "Enter a meal budget of at least 1." });
+        return;
+      }
       setBusy(true);
       try {
         const data = await api("/app/recommendations", {
@@ -1244,18 +1252,13 @@ function PlannerPage({ dietaryType, dietaryReady }) {
   }
 
   function saveIngredientEdit(index) {
-    const replacement = parseIngredientInput(editingValue);
-    setIngredients(current => uniqueIngredients([
-      ...current.slice(0, index),
-      ...replacement,
-      ...current.slice(index + 1),
-    ]));
+    setIngredients(current => replaceIngredient(current, index, editingValue));
     setEditingIndex(-1);
     setEditingValue("");
   }
 
   function removeIngredient(index) {
-    setIngredients(current => current.filter((_, ingredientIndex) => ingredientIndex !== index));
+    setIngredients(current => replaceIngredient(current, index, ""));
     setEditingIndex(-1);
   }
 
@@ -1692,9 +1695,9 @@ function NutritionPage({ dietaryType, appErrors }) {
   const [imagePreview, setImagePreview] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   const [imageNotice, setImageNotice] = useState(null);
-  const [imageFoodName, setImageFoodName] = useState("");
   const [imageResult, setImageResult] = useState(null);
   const imageInputRef = useRef(null);
+  const imageRequest = useRef(0);
 
   useEffect(() => () => {
     if (imagePreview) URL.revokeObjectURL(imagePreview);
@@ -1767,6 +1770,8 @@ function NutritionPage({ dietaryType, appErrors }) {
 
   function handleImageSelect(event) {
     const file = event.target.files?.[0];
+    imageRequest.current += 1;
+    setImageBusy(false);
     setImageNotice(null);
     setImageResult(null);
     if (!file) return;
@@ -1786,16 +1791,16 @@ function NutritionPage({ dietaryType, appErrors }) {
     }
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
-    setImageFoodName("");
   }
 
   function clearImage() {
+    imageRequest.current += 1;
+    setImageBusy(false);
     if (imageInputRef.current) imageInputRef.current.value = "";
     setImageFile(null);
     setImagePreview("");
     setImageResult(null);
     setImageNotice(null);
-    setImageFoodName("");
   }
 
   function rejectInvalidImage(event) {
@@ -1809,29 +1814,79 @@ function NutritionPage({ dietaryType, appErrors }) {
 
   async function analyzeImage(event) {
     event.preventDefault();
-    if (!imageFile || !imageFoodName.trim()) {
-      setImageNotice({ type: "error", text: !imageFile ? "Select a food image file first." : "Enter the food name shown in the image." });
+    if (!imageFile) {
+      setImageNotice({ type: "error", text: "Select a food image file first." });
       return;
     }
+    const request = ++imageRequest.current;
     setImageBusy(true);
     setImageNotice(null);
     setImageResult(null);
     try {
-      const data = await api("/app/nutrition/analyze", {
-        method: "POST",
-        body: JSON.stringify({ foodName: imageFoodName.trim(), portionGrams: 100 }),
+      const image = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Unable to read the selected image."));
+        reader.readAsDataURL(imageFile);
       });
-      setImageResult(data);
+      const data = await api("/app/nutrition/analyze-image", {
+        method: "POST",
+        body: JSON.stringify({ image }),
+      });
+      if (request === imageRequest.current) setImageResult(data);
     } catch (error) {
-      setImageNotice({ type: "error", text: error.message });
+      if (request === imageRequest.current) setImageNotice({ type: "error", text: error.message });
     } finally {
-      setImageBusy(false);
+      if (request === imageRequest.current) setImageBusy(false);
     }
   }
 
   return (
     <div className="page">
       <PageHeader eyebrow="Approximate estimates" title="Nutrition analysis" />
+      <section className="card image-analysis-card" aria-labelledby="food-image-title">
+        <p className="eyebrow">{t("Photo upload")}</p>
+        <h2 id="food-image-title">{t("Food image analysis")}</h2>
+        <div className="image-analysis-layout">
+          <form className="image-analysis-photo" onSubmit={analyzeImage}>
+            <label className="image-file-label">
+              <span>{t("Select or replace food image")}</span>
+              <input ref={imageInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageSelect} />
+            </label>
+            <small>{t("JPEG, PNG or WebP, up to 5 MB. Photos are sent to the configured analysis service.")}</small>
+            {imagePreview && <>
+              <img src={imagePreview} alt={imageFile?.name || t("Selected food")} onError={rejectInvalidImage} />
+              <div className="image-preview-meta">
+                <strong>{imageFile?.name}</strong>
+                <button type="button" className="text-button" onClick={clearImage}>{t("Remove image")}</button>
+              </div>
+            </>}
+            <Notice notice={imageNotice} />
+            <button type="submit" className="primary" disabled={imageBusy || !imageFile}>{imageBusy ? t("Analyzing image…") : t("Analyze food")}</button>
+          </form>
+          <div className="image-analysis-results" aria-live="polite" aria-busy={imageBusy}>
+            <h3>{t("Nutrition results")}</h3>
+            {imageBusy ? <p>{t("Analyzing image…")}</p> : imageResult ? <>
+              <p><strong>{t("Identified foods")}</strong> · {imageResult.items.map(item => item.name).join(", ")}</p>
+              <p>{t("Estimated portion")}: {imageResult.portionGrams} {t("g")}</p>
+              <div className="image-calories"><strong>{imageResult.nutrition.calories}</strong> {t("kcal")}</div>
+              <div className="nutrition-grid">
+                {Object.entries(imageResult.nutrition).filter(([key, value]) => key !== "calories" && (key !== "sodium" || value !== null)).map(([key, value]) => (
+                  <div key={key}><strong>{value === null ? t("Unavailable") : `${value} ${key === "sodium" ? "mg" : t("g")}`}</strong><span>{t(key)}</span></div>
+                ))}
+              </div>
+              {imageResult.items.map(item => item.ingredients.length > 0 && <p key={item.name}><strong>{item.name}</strong> · {item.ingredients.join(", ")}</p>)}
+              {imageResult.notes && <p>{imageResult.notes}</p>}
+              {imageResult.warnings.length > 0 && <div className="notice error"><strong>{t("Dietary warnings")}</strong><ul>{imageResult.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></div>}
+              {imageResult.swaps.length > 0 && <div className="alternatives-box">
+                <h3>{t("Suggested alternatives")}</h3>
+                {imageResult.swaps.map(swap => <p key={swap.name}><strong>{swap.name}</strong> · {swap.reason} ({t("Instead of")} {swap.replaces}). {t("Fits the saved preference and avoids listed ingredient conflicts.")}</p>)}
+              </div>}
+            </> : <p className="dataset-note">{t("Upload and analyze a photo to see estimated nutrition here.")}</p>}
+            <p className="dataset-note">{t("Nutrition and portions are estimates and vary with ingredients and preparation. Check ingredients directly for allergies.")}</p>
+          </div>
+        </div>
+      </section>
       <section className="nutrition-summary-section" aria-labelledby="nutrition-summary-title">
         <div className="section-row">
           <h2 id="nutrition-summary-title">{t("Nutrition summary")}</h2>
@@ -1901,62 +1956,7 @@ function NutritionPage({ dietaryType, appErrors }) {
         </div>
       )}
 
-      <section className="card image-analysis-card" aria-labelledby="food-image-title">
-        <div className="section-row">
-          <div>
-            <p className="eyebrow">{t("Photo upload")}</p>
-            <h2 id="food-image-title">{t("Food image analysis")}</h2>
-          </div>
-        </div>
-        <p className="dataset-note">{t("Upload a food photo and enter its name to see approximate nutrition from the local database. The image is not automatically recognized.")}</p>
-        <form className="image-upload-form" onSubmit={analyzeImage}>
-          <Notice notice={imageNotice} />
-          <label className="image-file-label">
-            <span>{t("Select food image")}</span>
-            <input ref={imageInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleImageSelect} />
-          </label>
-          <label className="image-food-name">
-            <span>{t("Food name shown in the image")}</span>
-            <input
-              type="text"
-              value={imageFoodName}
-              onChange={event => {
-                setImageFoodName(event.target.value);
-                setImageResult(null);
-                setImageNotice(null);
-              }}
-              placeholder={t("e.g., rice, egg, banana")}
-              required
-            />
-          </label>
-          <div className="image-upload-actions">
-            <button type="submit" className="primary" disabled={imageBusy || !imageFile}>{imageBusy ? t("Analyzing image…") : t("Analyze image")}</button>
-          </div>
-        </form>
-        {imagePreview && (
-          <div className="image-analysis-layout">
-            <div className="image-analysis-photo">
-              <img src={imagePreview} alt={imageFile?.name || t("Selected food")} onError={rejectInvalidImage} />
-              <div className="image-preview-meta">
-                <strong>{imageFile?.name}</strong>
-                <small>{Math.round((imageFile?.size || 0) / 1024)} KB · {imageFile?.type}</small>
-                <button type="button" className="text-button" onClick={clearImage}>{t("Remove image")}</button>
-              </div>
-            </div>
-            {imageResult && (
-              <div className="image-analysis-results" aria-live="polite">
-                <h3>{t("Nutrition estimate")} · {imageFoodName.trim()} · 100 {t("g")}</h3>
-                <p className="dataset-note">{t("Nutrition values are estimates based on the food name entered by the user, not automatic image recognition.")}</p>
-                <div className="nutrition-grid">
-                  {Object.entries(imageResult.nutrition).map(([key, value]) => (
-                    <div key={key}><strong>{value}</strong><span>{t(key)}</span></div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-      </section>
+
     </div>
   );
 }

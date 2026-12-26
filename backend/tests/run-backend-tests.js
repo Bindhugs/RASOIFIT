@@ -14,6 +14,7 @@ const testNames = [
   "auth-smoke-test.js",
   "profile-smoke-test.js",
   "app-smoke-test.js",
+  "food-image-errors.test.js",
 ];
 
 let createdDirectory;

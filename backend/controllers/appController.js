@@ -5,7 +5,9 @@ import {
   analyzeNutrition,
   getAnalyzableFoods,
   suggestAlternatives,
+  findFoodWarnings,
 } from "../algorithms/recommendation.js";
+import { analyzeFoodImage, decodeFoodImage, VisionAnalysisError } from "../services/foodImageAnalysis.js";
 
 function jsonArray(value) {
   try {
@@ -205,6 +207,37 @@ export function listMealHistory(req, res) {
 export function deleteMealHistory(req, res) {
   db.prepare("DELETE FROM meal_history WHERE id=? AND user_id=?").run(req.params.id, req.user.id);
   res.json({ success: true, message: "Meal history entry removed." });
+}
+
+export async function analyzeFoodPhoto(req, res) {
+  const image = req.body?.image;
+  try {
+    decodeFoodImage(image);
+  } catch (error) {
+    if (error instanceof VisionAnalysisError) return res.status(error.status).json({ success: false, message: error.message });
+    return res.status(400).json({ success: false, message: "Upload a valid JPEG, PNG or WebP image." });
+  }
+  try {
+    const result = await analyzeFoodImage(image);
+    const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
+    const allergies = db.prepare("SELECT allergy_name FROM user_allergies WHERE user_id=?").all(req.user.id).map(row => row.allergy_name);
+    const restrictions = db.prepare("SELECT preference FROM user_dietary_preferences WHERE user_id=?").all(req.user.id).map(row => row.preference);
+    const preferences = { dietaryType: profile?.dietary_type || "", allergies, restrictions };
+    const ingredients = result.items.flatMap(item => [item.name, ...item.ingredients]);
+    const warnings = findFoodWarnings(ingredients, preferences);
+    const swaps = warnings.length ? [...new Map(ingredients
+      .filter(item => findFoodWarnings([item], preferences).length)
+      .flatMap(item => suggestAlternatives(item, preferences)
+        .map(swap => [swap.name, { ...swap, replaces: item }]))
+    ).values()].slice(0, 3) : [];
+    return res.json({ success: true, ...result, warnings, swaps });
+  } catch (error) {
+    if (error instanceof VisionAnalysisError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error("Food photo analysis failed while preparing results");
+    return res.status(500).json({ success: false, message: "Unable to prepare nutrition results. Please try again." });
+  }
 }
 
 export function analyzeFood(req, res) {

@@ -4,7 +4,7 @@ import {
   listFamily, saveFamily, deleteFamily, listIngredients,
   getRecommendations, getPlannerPreferences, savePlannerPreferences, saveMealPlan, listMealPlans, deleteMealPlan,
   markMealEaten, listMealHistory, deleteMealHistory,
-  analyzeFood,
+  analyzeFood, analyzeFoodPhoto,
   getSettings, saveSettings, assistant,
 } from "../controllers/appController.js";
 
@@ -24,6 +24,7 @@ router.post("/meal-history", markMealEaten);
 router.get("/meal-history", listMealHistory);
 router.delete("/meal-history/:id", deleteMealHistory);
 router.post("/nutrition/analyze", analyzeFood);
+router.post("/nutrition/analyze-image", analyzeFoodPhoto);
 router.get("/settings", getSettings);
 router.put("/settings", saveSettings);
 router.post("/assistant", assistant);
