@@ -57,6 +57,25 @@ try {
     }),
   });
 
+  const initialAssistantProfile = await request("/app/assistant-profile", { headers });
+  if (initialAssistantProfile.assistant.nickname || initialAssistantProfile.assistant.skipped) {
+    throw new Error("A new account should receive the optional assistant nickname prompt.");
+  }
+  await request("/app/assistant-profile", {
+    method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false }),
+  });
+  const savedAssistantProfile = await request("/app/assistant-profile", { headers });
+  if (savedAssistantProfile.assistant.nickname !== "Raso") throw new Error("Assistant nickname did not persist for this account.");
+  const assistantReply = await request("/app/assistant", { method: "POST", headers, body: JSON.stringify({ message: "What about allergies?" }) });
+  if (!assistantReply.reply.includes("egg") || !assistantReply.reply.includes("cannot guarantee")) {
+    throw new Error("Assistant did not use the saved allergy or clearly explain its limits.");
+  }
+  const invalidAssistantProfile = await fetch(`${baseUrl}/app/assistant-profile`, {
+    method: "PUT", headers, body: JSON.stringify({ nickname: "x".repeat(41), skipped: false }),
+  });
+  if (invalidAssistantProfile.status !== 400) throw new Error("Invalid assistant nickname was accepted.");
+  console.log("PASS: Account-scoped assistant nickname, diet/allergy-aware rules and validation");
+
   const firstRecommendations = await request("/app/recommendations", {
     method: "POST",
     headers,
@@ -88,27 +107,16 @@ try {
   if (noMatches.meals.length) throw new Error("The API returned unrelated recipes without ingredient matches.");
   console.log("PASS: Allergy/restriction-safe recommendations update with ingredients and accurate missing items");
 
-  const nutrition = await request("/app/nutrition/analyze", {
+  const unconfiguredNutrition = await fetch(`${baseUrl}/app/nutrition/search`, {
     method: "POST",
     headers,
-    body: JSON.stringify({ foodName: "oats", portionGrams: 50 }),
+    body: JSON.stringify({ query: "idli" }),
   });
-  if (!Number.isFinite(nutrition.nutrition.calories)) throw new Error("Nutrition calculation failed.");
-  const namedImageFood = await request("/app/nutrition/analyze", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ foodName: "banana", portionGrams: 100 }),
-  });
-  if (namedImageFood.foodName !== "banana" || !Number.isFinite(namedImageFood.nutrition.protein)) {
-    throw new Error("Local nutrition lookup by the user-entered food name failed.");
+  const unconfiguredNutritionBody = await unconfiguredNutrition.json();
+  if (unconfiguredNutrition.status !== 503 || !unconfiguredNutritionBody.message.includes("FDC_API_KEY")) {
+    throw new Error("Nutrition lookup without backend configuration did not return a safe configuration error.");
   }
-  const unknownFood = await fetch(`${baseUrl}/app/nutrition/analyze`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ foodName: "unknown dish", portionGrams: 100 }),
-  });
-  if (unknownFood.status !== 404) throw new Error("Unknown food names did not return a clear not-found response.");
-  console.log("PASS: Local nutrition calculation and user-entered food-name lookup");
+  console.log("PASS: Nutrition lookup configuration errors do not fabricate values or expose credentials");
 
   for (const dietaryType of ["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"]) {
     await request("/profile/dietary-type", {
@@ -121,6 +129,10 @@ try {
       throw new Error(`${dietaryType} profile preference did not persist.`);
     }
   }
+  await request("/profile/dietary-type", { method: "PATCH", headers, body: JSON.stringify({ dietaryType: "No specific preference" }) });
+  const noDietPreference = await request("/profile", { headers });
+  if (noDietPreference.profile.dietary_type !== "No specific preference") throw new Error("Explicit no-preference choice did not persist.");
+  await request("/profile/dietary-type", { method: "PATCH", headers, body: JSON.stringify({ dietaryType: "Eggetarian" }) });
 
   db.prepare("INSERT INTO ingredients (user_id,name,quantity) VALUES (?,?,?)").run(registered.user.id, "tomato", "4");
   const ingredients = await request("/app/ingredients", { headers });
@@ -152,10 +164,10 @@ try {
   await request("/app/settings", {
     method: "PUT",
     headers,
-    body: JSON.stringify({ theme: "light", language: "ta", notifications: false }),
+    body: JSON.stringify({ theme: "light", language: "te", notifications: false }),
   });
   const settings = await request("/app/settings", { headers });
-  if (settings.settings.language !== "ta" || settings.settings.notifications !== 0) {
+  if (settings.settings.language !== "te" || settings.settings.notifications !== 0) {
     throw new Error("Regional language settings were not persisted.");
   }
   const login = await request("/auth/login", {
@@ -166,7 +178,7 @@ try {
   const loginSettings = await request("/app/settings", {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` },
   });
-  if (loginSettings.settings.language !== "ta") throw new Error("Language preference did not survive a subsequent login.");
+  if (loginSettings.settings.language !== "te") throw new Error("Telugu language preference did not survive a subsequent login.");
   const loginProfile = await request("/profile", {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${login.token}` },
   });
@@ -179,7 +191,7 @@ try {
     body: JSON.stringify({ theme: "light", language: "xx", notifications: true }),
   });
   if (invalidLanguage.status !== 400) throw new Error("Unsupported language was accepted.");
-  console.log("PASS: Regional language settings persistence and validation");
+  console.log("PASS: Telugu language settings persistence and validation");
 
   const secondEmail = `app-test-${randomUUID()}@example.com`;
   const secondUser = await request("/auth/register", {
@@ -189,6 +201,49 @@ try {
   });
   userIds.push(secondUser.user.id);
   const secondHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${secondUser.token}` };
+  await request("/app/meal-history", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      mealName: "History coverage meal", mealType: "lunch", portion: "200 g", calories: 250, protein: 12, carbs: 30, fats: 8, sugar: 6, fibre: 4,
+      nutritionDetails: [{
+        fdcId: 101, foodName: "Idli, steamed", dataType: "Survey (FNDDS)", source: "USDA FoodData Central",
+        portionDescription: "2 × 1 piece", grams: 80, referenceGrams: 100,
+        nutrition: { calories: 116.8, protein: 3.6, carbs: 22.4, fats: 0.6, fibre: 1, sugar: 0.9 },
+      }],
+    }),
+  });
+  await request("/app/meal-history", {
+    method: "POST",
+    headers: secondHeaders,
+    body: JSON.stringify({ mealName: "Private meal", calories: 90, protein: 3, carbs: 15, fats: 2 }),
+  });
+  const firstHistory = await request("/app/meal-history", { headers });
+  const secondHistory = await request("/app/meal-history", { headers: secondHeaders });
+  const savedHistoryEntry = firstHistory.history.find(entry => entry.meal_name === "History coverage meal");
+  const savedSecondHistoryEntry = secondHistory.history.find(entry => entry.meal_name === "Private meal");
+  if (
+    !savedHistoryEntry || savedHistoryEntry.meal_name !== "History coverage meal" || savedHistoryEntry.calories !== 250 ||
+    savedHistoryEntry.protein !== 12 || savedHistoryEntry.carbs !== 30 || savedHistoryEntry.fats !== 8 || savedHistoryEntry.sugar !== 6 || savedHistoryEntry.fibre !== 4 ||
+    !savedHistoryEntry.eaten_at || savedHistoryEntry.nutritionDetails?.[0]?.sourceUrl !== "https://fdc.nal.usda.gov/food/101" ||
+    savedHistoryEntry.nutritionDetails?.[0]?.grams !== 80 || firstHistory.history.some(entry => entry.meal_name === "Private meal") ||
+    secondHistory.history.length !== 1 || !savedSecondHistoryEntry || savedSecondHistoryEntry.sugar !== null || savedSecondHistoryEntry.fibre !== null
+  ) {
+    throw new Error("Meal history values or user isolation were not preserved.");
+  }
+  const invalidMeal = await fetch(`${baseUrl}/app/meal-history`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ mealName: "Invalid meal", calories: -1 }),
+  });
+  if (invalidMeal.status !== 400) throw new Error("Negative meal nutrition was accepted.");
+  await request(`/app/meal-history/${savedHistoryEntry.id}`, { method: "DELETE", headers });
+  const historyAfterDelete = await request("/app/meal-history", { headers });
+  if (historyAfterDelete.history.some(entry => entry.id === savedHistoryEntry.id)) {
+    throw new Error("Deleted meal history entry remained in the user's history.");
+  }
+  console.log("PASS: Meal history nutrition, persistence, deletion validation and user isolation");
+
   db.prepare("INSERT INTO ingredients (user_id,name) VALUES (?,?)").run(secondUser.user.id, "banana");
   const secondInventory = await request("/app/ingredients", { headers: secondHeaders });
   const firstInventory = await request("/app/ingredients", { headers });
@@ -215,10 +270,6 @@ try {
   }
   await request(`/app/meal-plans/${savedPlan.meal.id}`, { method: "DELETE", headers });
 
-  if (!Array.isArray(nutrition.alternatives) || nutrition.alternatives.some(item => item.name === "egg" || item.name === "chicken")) {
-    throw new Error("Nutrition alternatives did not respect user dietary/allergy profile.");
-  }
-
   const checkedRoutes = await Promise.all([
     fetch(`${baseUrl}/app/shopping`, { headers }),
     fetch(`${baseUrl}/app/nutrition/analyze-image`, {
@@ -233,7 +284,7 @@ try {
   if (checkedRoutes[0].status !== 404 || checkedRoutes[1].status !== 400 || checkedRoutes.slice(2).some(response => response.status !== 404)) {
     throw new Error("Image analysis route validation or removed feature API route checks failed.");
   }
-  console.log("PASS: Planner inventory read, meal plan CRUD, nutrition alternatives, image upload validation and removed feature API routes");
+  console.log("PASS: Planner inventory read, meal plan CRUD, image upload validation and removed feature API routes");
 
   console.log("\nAll application smoke tests passed!");
 } catch (error) {

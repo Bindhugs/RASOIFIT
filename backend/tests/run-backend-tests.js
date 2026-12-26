@@ -15,6 +15,13 @@ const testNames = [
   "profile-smoke-test.js",
   "app-smoke-test.js",
   "food-image-errors.test.js",
+  "nutrition-data.test.js",
+  "photo-nutrition-view.test.js",
+  "progress-behavior.test.js",
+  "manual-food-entry.test.js",
+  "frontend-auth-session.test.js",
+  "meal-text-analysis.test.js",
+  "image-preprocessing.test.js",
 ];
 
 let createdDirectory;
@@ -83,6 +90,7 @@ async function run() {
     SMTP_SECURE: "",
     SMTP_USER: "",
     SMTP_PASS: "",
+    FDC_API_KEY: "",
     MAIL_FROM: "",
     APP_BASE_URL: "",
   };

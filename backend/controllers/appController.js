@@ -5,9 +5,8 @@ import {
   analyzeNutrition,
   getAnalyzableFoods,
   suggestAlternatives,
-  findFoodWarnings,
 } from "../algorithms/recommendation.js";
-import { analyzeFoodImage, decodeFoodImage, VisionAnalysisError } from "../services/foodImageAnalysis.js";
+import { analyzeFoodImage, VisionAnalysisError } from "../services/foodImageAnalysis.js";
 
 function jsonArray(value) {
   try {
@@ -193,15 +192,60 @@ export function deleteMealPlan(req, res) {
 }
 
 export function markMealEaten(req, res) {
-  const { mealName, mealType, portion, calories, protein, carbs, fats, fibre } = req.body;
-  if (!mealName?.trim()) return res.status(400).json({ success: false, message: "Meal name is required." });
-  db.prepare("INSERT INTO meal_history (user_id,meal_name,meal_type,portion,calories,protein,carbs,fats,fibre) VALUES (?,?,?,?,?,?,?,?,?)").run(req.user.id, mealName.trim(), mealType || "", portion || "", Number(calories) || 0, Number(protein) || 0, Number(carbs) || 0, Number(fats) || 0, Number(fibre) || 0);
+  const { mealName, mealType, portion, calories, protein, carbs, fats, sugar, fibre, nutritionDetails } = req.body || {};
+  if (typeof mealName !== "string" || !mealName.trim()) return res.status(400).json({ success: false, message: "Meal name is required." });
+  const nutrients = { calories, protein, carbs, fats, sugar, fibre };
+  const values = {};
+  for (const [name, value] of Object.entries(nutrients)) {
+    if (value === undefined || value === null || value === "") {
+      values[name] = null;
+      continue;
+    }
+    const amount = Number(value);
+    if (!Number.isFinite(amount) || amount < 0) {
+      return res.status(400).json({ success: false, message: `Meal ${name} must be a non-negative number.` });
+    }
+    values[name] = amount;
+  }
+  if (nutritionDetails !== undefined && (!Array.isArray(nutritionDetails) || nutritionDetails.length > 12)) {
+    return res.status(400).json({ success: false, message: "Meal nutrition details must contain at most 12 food items." });
+  }
+  const details = (nutritionDetails || []).map(item => {
+    const fdcId = Number(item?.fdcId);
+    const grams = Number(item?.grams);
+    if (!Number.isInteger(fdcId) || fdcId <= 0 || !Number.isFinite(grams) || grams <= 0 || grams > 10000 ||
+      typeof item?.foodName !== "string" || !item.foodName.trim() || item.foodName.length > 180 ||
+      typeof item?.portionDescription !== "string" || item.portionDescription.length > 180 ||
+      typeof item?.dataType !== "string" || item.dataType.length > 80 || item?.referenceGrams !== 100 ||
+      !item?.nutrition || typeof item.nutrition !== "object" || Array.isArray(item.nutrition)) return null;
+    const nutrients = {};
+    for (const name of ["calories", "protein", "carbs", "fats", "fibre", "sugar"]) {
+      const amount = item.nutrition[name];
+      if (amount !== null && (!Number.isFinite(amount) || amount < 0)) return null;
+      nutrients[name] = amount;
+    }
+    return {
+      fdcId,
+      foodName: item.foodName.trim(),
+      dataType: item.dataType,
+      source: "USDA FoodData Central",
+      sourceUrl: `https://fdc.nal.usda.gov/food/${fdcId}`,
+      referenceGrams: 100,
+      portionDescription: item.portionDescription,
+      grams,
+      nutrition: nutrients,
+    };
+  });
+  if (details.some(item => item === null) || JSON.stringify(details).length > 20000) {
+    return res.status(400).json({ success: false, message: "One or more saved food source details were invalid." });
+  }
+  db.prepare("INSERT INTO meal_history (user_id,meal_name,meal_type,portion,calories,protein,carbs,fats,sugar,fibre,nutrition_details) VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(req.user.id, mealName.trim(), typeof mealType === "string" ? mealType : "", typeof portion === "string" ? portion : "", values.calories, values.protein, values.carbs, values.fats, values.sugar, values.fibre, JSON.stringify(details));
   res.status(201).json({ success: true, message: "Meal added to history." });
 }
 
 export function listMealHistory(req, res) {
   const rows = db.prepare("SELECT * FROM meal_history WHERE user_id=? ORDER BY eaten_at DESC, id DESC").all(req.user.id);
-  res.json({ success: true, history: rows });
+  res.json({ success: true, history: rows.map(row => ({ ...row, nutritionDetails: jsonArray(row.nutrition_details) })) });
 }
 
 export function deleteMealHistory(req, res) {
@@ -211,32 +255,26 @@ export function deleteMealHistory(req, res) {
 
 export async function analyzeFoodPhoto(req, res) {
   const image = req.body?.image;
+  const abortController = new AbortController();
+  const abortIfDisconnected = () => {
+    if (req.aborted || (res.destroyed && !res.writableEnded)) abortController.abort();
+  };
+  req.once("aborted", abortIfDisconnected);
+  res.once("close", abortIfDisconnected);
   try {
-    decodeFoodImage(image);
+    const result = await analyzeFoodImage(image, { signal: abortController.signal });
+    if (req.aborted || res.destroyed) return;
+    return res.json({ success: true, ...result });
   } catch (error) {
-    if (error instanceof VisionAnalysisError) return res.status(error.status).json({ success: false, message: error.message });
-    return res.status(400).json({ success: false, message: "Upload a valid JPEG, PNG or WebP image." });
-  }
-  try {
-    const result = await analyzeFoodImage(image);
-    const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
-    const allergies = db.prepare("SELECT allergy_name FROM user_allergies WHERE user_id=?").all(req.user.id).map(row => row.allergy_name);
-    const restrictions = db.prepare("SELECT preference FROM user_dietary_preferences WHERE user_id=?").all(req.user.id).map(row => row.preference);
-    const preferences = { dietaryType: profile?.dietary_type || "", allergies, restrictions };
-    const ingredients = result.items.flatMap(item => [item.name, ...item.ingredients]);
-    const warnings = findFoodWarnings(ingredients, preferences);
-    const swaps = warnings.length ? [...new Map(ingredients
-      .filter(item => findFoodWarnings([item], preferences).length)
-      .flatMap(item => suggestAlternatives(item, preferences)
-        .map(swap => [swap.name, { ...swap, replaces: item }]))
-    ).values()].slice(0, 3) : [];
-    return res.json({ success: true, ...result, warnings, swaps });
-  } catch (error) {
+    if (error instanceof VisionAnalysisError && error.status === 499) return;
     if (error instanceof VisionAnalysisError) {
       return res.status(error.status).json({ success: false, message: error.message });
     }
     console.error("Food photo analysis failed while preparing results");
     return res.status(500).json({ success: false, message: "Unable to prepare nutrition results. Please try again." });
+  } finally {
+    req.off("aborted", abortIfDisconnected);
+    res.off("close", abortIfDisconnected);
   }
 }
 
@@ -289,7 +327,7 @@ export function saveSettings(req, res) {
   if (!["light", "dark"].includes(theme)) {
     return res.status(400).json({ success: false, message: "Choose a valid theme." });
   }
-  if (!["en", "kn", "hi", "ta"].includes(language)) {
+  if (!["en", "kn", "hi", "ta", "te"].includes(language)) {
     return res.status(400).json({ success: false, message: "Choose a supported language." });
   }
   if (typeof notifications !== "boolean" && notifications !== 0 && notifications !== 1) {
@@ -300,16 +338,43 @@ export function saveSettings(req, res) {
 }
 
 export function assistant(req, res) {
-  const message = String(req.body?.message || "").toLowerCase();
+  const rawMessage = String(req.body?.message || "").trim();
+  const message = rawMessage.toLowerCase();
+  const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
+  const allergies = db.prepare("SELECT allergy_name FROM user_allergies WHERE user_id=?").all(req.user.id).map(row => row.allergy_name);
+  const preferences = db.prepare("SELECT preference FROM user_dietary_preferences WHERE user_id=?").all(req.user.id).map(row => row.preference);
+  const setting = db.prepare("SELECT assistant_nickname FROM user_settings WHERE user_id=?").get(req.user.id);
   let reply;
-  if (!message.trim()) reply = "Ask me about nutrition, recipes, ingredients, or meal planning.";
-  else if (message.includes("protein")) reply = "For protein, locally available options include dal, paneer, egg and chicken. The listed values are estimates from the local sample dataset.";
-  else if (message.includes("recipe") || message.includes("ingredient")) reply = "Try a dal rice bowl, masala oats, paneer spinach bowl or banana oat porridge. Add your kitchen ingredients to the planner for filtered recommendations.";
-  else if (message.includes("allerg")) reply = "Your profile allergies are excluded automatically by the meal recommendation filter.";
-  else if (message.includes("budget")) reply = "Set a meal budget in the planner. The recommendation algorithm filters meals by estimated cost before ranking them.";
-  else if (message.includes("weight") || message.includes("goal") || message.includes("muscle")) reply = "Set your health goal in My profile. The planner ranks higher-fibre meals for weight loss, calorie-dense meals for weight gain, and higher-protein meals for muscle building.";
-  else if (message.includes("breakfast") || message.includes("lunch") || message.includes("dinner") || message.includes("snack")) reply = "Choose Breakfast, Lunch, Dinner, or Snacks in the Food planner along with your available ingredients to see matching Indian recipes.";
-  else if (message.includes("calorie") || message.includes("nutrition") || message.includes("carb") || message.includes("fibre") || message.includes("fat")) reply = "Open the Nutrition page to inspect approximate calories, protein, carbs, fats, and fibre per gram from the local sample dataset.";
-  else reply = "I am a local rule-based food assistant. I can help with recipes, substitutions, budget planning and general nutrition. This is not a medical diagnosis.";
+  if (!message) reply = "What would you like help with? I can suggest meal ideas, explain nutrition estimates, or help you use the planner.";
+  else if (message.includes("protein")) {
+    const options = profile?.dietary_type === "Vegan" ? "dal, beans, chickpeas and tofu" : profile?.dietary_type === "Vegetarian" ? "dal, beans, paneer and yogurt" : profile?.dietary_type === "Eggetarian" ? "dal, paneer, yogurt and eggs" : "dal, beans, eggs, paneer or chicken";
+    reply = `Some protein options to explore are ${options}. Check portions and the ingredient record for nutrition details.`;
+  } else if (message.includes("recipe") || message.includes("ingredient")) reply = "Tell me what ingredients you have, or open the Food planner to find matching meal ideas. You can adjust the plan to your preferences.";
+  else if (message.includes("allerg")) reply = allergies.length ? `Your profile lists ${allergies.join(", ")}. Please check every package and confirm preparation with the cook; suggestions cannot guarantee food is allergen-free.` : "I don’t see allergies saved in your profile. Add them in My profile, and still check labels and preparation with the cook.";
+  else if (message.includes("diabet") || message.includes("blood sugar")) reply = preferences.some(item => /diabet|blood sugar/i.test(item)) ? "Your profile includes a diabetes or blood-sugar restriction, which can guide food swaps. For diabetes care or medication advice, please consult your healthcare professional." : "Your profile has no diabetes or blood-sugar restriction saved. Add it in My profile if relevant. For diabetes care or medication advice, please consult your healthcare professional.";
+  else if (message.includes("blood pressure") || message.includes("hypertension")) reply = preferences.some(item => /blood pressure|hypertension|sodium|salt/i.test(item)) ? "Your saved salt or blood-pressure restriction can guide food swaps. Check sodium and serving sizes on labels and follow your healthcare professional’s advice." : "Your profile has no salt or blood-pressure restriction saved. Add it in My profile if relevant. Check sodium and serving sizes on labels.";
+  else if (message.includes("budget")) reply = "Set a meal budget in the planner. It uses that amount to filter meal ideas by estimated cost.";
+  else if (message.includes("weight") || message.includes("goal") || message.includes("muscle")) reply = "Your health goal is part of My profile. The planner uses it when ranking meal ideas; it is general guidance, not a medical plan.";
+  else if (message.includes("breakfast") || message.includes("lunch") || message.includes("dinner") || message.includes("snack")) reply = "Choose a meal type in Food planner and add ingredients you have to see matching ideas.";
+  else if (message.includes("calorie") || message.includes("nutrition") || message.includes("carb") || message.includes("fibre") || message.includes("fat")) reply = "In Nutrition, search USDA food records or confirm foods detected from a photo, then choose portions to calculate estimates from those records.";
+  else reply = "I can help with recipes, food swaps, planner steps and general nutrition. I use simple local rules, so I may not know every ingredient or nutrition detail. This isn’t medical advice.";
+  const nickname = typeof setting?.assistant_nickname === "string" ? setting.assistant_nickname : "";
+  if (nickname && req.body?.useNickname === true && rawMessage.length > 0 && !/^(hi|hello|hey)\b/i.test(rawMessage)) reply = `${nickname}, ${reply.charAt(0).toLowerCase()}${reply.slice(1)}`;
   res.json({ success: true, reply, mode: "rule-based local assistant" });
+}
+
+export function getAssistantProfile(req, res) {
+  const setting = db.prepare("SELECT assistant_nickname, assistant_nickname_skipped FROM user_settings WHERE user_id=?").get(req.user.id);
+  res.json({ success: true, assistant: { nickname: setting?.assistant_nickname || "", skipped: Boolean(setting?.assistant_nickname_skipped) } });
+}
+
+export function saveAssistantProfile(req, res) {
+  const nickname = req.body?.nickname;
+  const skipped = req.body?.skipped;
+  if (typeof skipped !== "boolean" || (!skipped && (typeof nickname !== "string" || nickname.trim().length < 1 || nickname.trim().length > 40))) {
+    return res.status(400).json({ success: false, message: "Enter a nickname up to 40 characters or skip this step." });
+  }
+  const value = skipped ? null : nickname.trim();
+  db.prepare("INSERT INTO user_settings (user_id, assistant_nickname, assistant_nickname_skipped) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET assistant_nickname=excluded.assistant_nickname, assistant_nickname_skipped=excluded.assistant_nickname_skipped, updated_at=CURRENT_TIMESTAMP").run(req.user.id, value, skipped ? 1 : 0);
+  res.json({ success: true, assistant: { nickname: value || "", skipped } });
 }

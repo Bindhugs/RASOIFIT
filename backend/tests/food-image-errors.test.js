@@ -5,7 +5,6 @@ import { analyzeFoodImage, decodeFoodImage, VisionAnalysisError } from "../servi
 const png = "data:image/png;base64,iVBORw0KGgo=";
 const successBody = { choices: [{ message: { content: JSON.stringify({
   identified: true, items: [{ name: "rice", ingredients: ["rice"] }],
-  portionGrams: 100, nutrition: { calories: 130 },
 }) } }] };
 const response = (status, payload, headers = {}) => ({
   ok: status >= 200 && status < 300,
@@ -25,7 +24,11 @@ test("successful first attempt returns model analysis without retrying", async t
   t.mock.method(globalThis, "fetch", async () => { calls += 1; return response(200, successBody); });
   const result = await analyzeFoodImage(png, { sleep: async () => assert.fail("unexpected retry") });
   assert.equal(calls, 1);
-  assert.equal(result.nutrition.calories, 130);
+  assert.equal(result.items[0].name, "rice");
+  assert.equal("nutrition" in result, false);
+  assert.equal(result.performance.model, "fixture-model");
+  assert.equal(result.performance.attempts, 1);
+  assert(Number.isFinite(result.performance.providerDurationMs));
 });
 
 test("503 is retried once and a successful response is returned once", async t => {
@@ -34,7 +37,7 @@ test("503 is retried once and a successful response is returned once", async t =
   const delays = [];
   const retryLogs = [];
   let calls = 0;
-  t.mock.method(console, "info", (...args) => retryLogs.push(args));
+  t.mock.method(console, "warn", (...args) => retryLogs.push(args));
   t.mock.method(globalThis, "fetch", async () => {
     calls += 1;
     const status = statuses.shift();
@@ -67,7 +70,37 @@ test("429 rate limit is retried", async t => {
     : response(200, successBody));
   const result = await analyzeFoodImage(png, { sleep: async () => {}, random: () => 0 });
   assert.equal(calls, 2);
-  assert.equal(result.nutrition.calories, 130);
+  assert.equal(result.items[0].name, "rice");
+});
+
+test("a provider timeout returns a specific bounded timeout error", async t => {
+  configureVision();
+  let calls = 0;
+  const logs = [];
+  t.mock.method(console, "warn", (...args) => logs.push(args));
+  t.mock.method(globalThis, "fetch", async () => {
+    calls += 1;
+    const error = new Error("operation timed out");
+    error.name = "TimeoutError";
+    throw error;
+  });
+  await assert.rejects(analyzeFoodImage(png), error => error.status === 504 && /too long to respond/.test(error.message));
+  assert.equal(calls, 1);
+  assert(JSON.stringify(logs).includes('failureType:') || JSON.stringify(logs).includes("timeout"));
+});
+
+test("a cancelled request aborts without retrying", async t => {
+  configureVision();
+  const controller = new AbortController();
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    calls += 1;
+    assert.equal(options.signal.aborted, false);
+    controller.abort();
+    throw new DOMException("aborted", "AbortError");
+  });
+  await assert.rejects(analyzeFoodImage(png, { signal: controller.signal, sleep: async () => assert.fail("cancelled request retried") }), error => error.status === 499);
+  assert.equal(calls, 1);
 });
 
 test("invalid API key and invalid image provider errors are not retried", async t => {
@@ -146,6 +179,12 @@ test("vision provider failures retain useful categories without logging inputs",
     }
     assert(!JSON.stringify(logs).includes("fixture-credential"));
     assert(!JSON.stringify(logs).includes(image));
+    const diagnostics = JSON.stringify(logs);
+    assert(diagnostics.includes("providerMessage"));
+    assert(diagnostics.includes("provider_response"));
+    assert(diagnostics.includes("attempt"));
+    assert(diagnostics.includes("REDACTED_KEY"));
+    assert(diagnostics.includes("REDACTED_IMAGE"));
   } finally {
     for (const [name, value] of Object.entries({ VISION_MODEL: old.model, VISION_API_KEY: old.key, VISION_API_URL: old.url })) {
       if (value === undefined) delete process.env[name];
@@ -190,15 +229,18 @@ test("vision request carries the original image and uses the configured Gemini m
       assert.equal(url, process.env.VISION_API_URL);
       assert.equal(body.model, "fixture-model");
       assert.equal(body.messages[0].content[1].image_url.url, image);
+      assert.equal(body.reasoning_effort, "low");
+      assert.equal(body.max_tokens, 256);
+      assert.match(body.messages[0].content[0].text, /only concise JSON/);
+      assert.match(body.messages[0].content[0].text, /Do not include ingredients, descriptions, quantities, recipes, calories, or nutrition/);
       assert.equal(body.response_format.type, "json_object");
       return { ok: true, json: async () => ({ choices: [{ message: { content: JSON.stringify({
         identified: true, items: [{ name: "rice", ingredients: ["rice"] }],
-        portionGrams: 100, nutrition: { calories: 130, protein: 2.7 },
       }) } }] }) };
     });
     const result = await analyzeFoodImage(image);
-    assert.equal(result.nutrition.calories, 130);
-    assert.equal(result.nutrition.sugar, null);
+    assert.equal(result.items[0].name, "rice");
+    assert.equal("nutrition" in result, false);
   } finally {
     for (const [name, value] of Object.entries({ VISION_MODEL: old.model, VISION_API_KEY: old.key, VISION_API_URL: old.url })) {
       if (value === undefined) delete process.env[name];

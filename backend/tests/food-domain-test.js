@@ -268,10 +268,13 @@ async function runTests() {
       translate("Aloo Pyaaz Paratha", "kn") === "Aloo Pyaaz Paratha" ||
       translate("Food image analysis", "hi") === "Food image analysis" ||
       translate("Nutrition summary", "ta") === "Nutrition summary"
+      || translate("Food planner", "te") === "Food planner"
+      || translate("Nutrition analysis", "te") === "Nutrition analysis"
+      || translate("Change nickname", "te") === "Change nickname"
     ) {
       throw new Error("A regional language is missing translations for key application UI.");
     }
-    console.log("PASS: English, Kannada, Hindi and Tamil application translations");
+    console.log("PASS: English, Kannada, Hindi, Tamil and Telugu application translations");
 
     const requiredComboChecks = [
       { mealType: "breakfast", availableIngredients: ["potato", "onion"], expect: "Aloo Pyaaz Paratha" },

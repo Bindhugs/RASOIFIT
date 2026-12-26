@@ -1,6 +1,6 @@
 import db from "../database/db.js";
 
-const GLOBAL_DIETARY_TYPES = new Set(["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian"]);
+const GLOBAL_DIETARY_TYPES = new Set(["Vegetarian", "Non-vegetarian", "Vegan", "Eggetarian", "No specific preference"]);
 
 // Get logged-in user's profile
 export function getProfile(req, res) {
@@ -56,7 +56,7 @@ export function updateDietaryType(req, res) {
     if (!GLOBAL_DIETARY_TYPES.has(dietaryType)) {
       return res.status(400).json({
         success: false,
-        message: "Choose Vegetarian, Non-vegetarian, Vegan, or Eggetarian.",
+        message: "Choose Vegetarian, Non-vegetarian, Vegan, Eggetarian, or No specific preference.",
       });
     }
 
