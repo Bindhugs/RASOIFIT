@@ -254,6 +254,7 @@ export function isDietCompatible(recipe, dietaryType) {
   if (diet === "vegetarian") return recipe.ingredients.every(item => ["Vegetarian", "Vegan"].some(v => nutritionDataset[item]?.diet.includes(v)));
   if (diet === "eggetarian") return recipe.ingredients.every(item => ["Vegan", "Vegetarian", "Eggetarian"].some(v => nutritionDataset[item]?.diet.includes(v)));
   if (diet === "non-vegetarian") return recipe.ingredients.every(item => Boolean(nutritionDataset[item]));
+  if (diet === "jain") return recipe.ingredients.every(item => !/\b(onion|garlic|potato|carrot|beet(?:root)?|radish|turnip|yam|sweet potato)\b/i.test(item));
   if (diet === "no specific preference") return true;
   return false;
 }
@@ -274,7 +275,8 @@ export function findFoodWarnings(ingredients, { dietaryType = "", allergies = []
     const diet = normalize(dietaryType);
     if ((diet === "vegan" && (animal || honey || dairy || egg || (known && !known.diet.includes("Vegan")))) ||
         (diet === "vegetarian" && (animal || egg)) ||
-        (diet === "eggetarian" && animal)) {
+        (diet === "eggetarian" && animal) ||
+        (diet === "jain" && /\b(onion|garlic|potato|carrot|beet(?:root)?|radish|turnip|yam|sweet potato)\b/i.test(ingredient))) {
       warnings.push(`${ingredient} may not fit your ${dietaryType} preference.`);
     }
   }
@@ -294,7 +296,7 @@ function healthGoalBonus(goal, nutrition) {
   const value = normalize(goal);
   if (value.includes("weight loss")) return nutrition.fibre * 0.3 - nutrition.calories * 0.01;
   if (value.includes("weight gain")) return nutrition.calories * 0.02;
-  if (value.includes("muscle building")) return nutrition.protein * 0.8;
+  if (value.includes("muscle building") || value.includes("strength")) return nutrition.protein * 0.8;
   return 0;
 }
 

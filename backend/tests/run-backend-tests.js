@@ -13,6 +13,7 @@ const testNames = [
   "password-reset-security-test.js",
   "auth-smoke-test.js",
   "profile-smoke-test.js",
+  "family-profile.test.js",
   "app-smoke-test.js",
   "food-image-errors.test.js",
   "nutrition-data.test.js",
@@ -22,6 +23,7 @@ const testNames = [
   "frontend-auth-session.test.js",
   "meal-text-analysis.test.js",
   "image-preprocessing.test.js",
+  "meal-plan-calendar.test.js",
 ];
 
 let createdDirectory;

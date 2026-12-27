@@ -2,11 +2,14 @@ import db from "../database/db.js";
 import {
   normalizeIngredient,
   recommendMeals,
+  findFoodWarnings,
   analyzeNutrition,
   getAnalyzableFoods,
   suggestAlternatives,
 } from "../algorithms/recommendation.js";
 import { analyzeFoodImage, VisionAnalysisError } from "../services/foodImageAnalysis.js";
+import { getPersonalization, sharedEligibility, conditionRestrictions } from "../services/personalization.js";
+import { randomUUID } from "node:crypto";
 
 function jsonArray(value) {
   try {
@@ -26,13 +29,32 @@ function jsonObject(value) {
   }
 }
 
+function profileMealBudget(monthlyBudget) {
+  const monthly = Number(monthlyBudget);
+  return Number.isFinite(monthly) && monthly > 0 ? Math.max(1, Math.round(monthly / 120)) : 100;
+}
+
+function hideUnverifiedRecipeNutrition(meals) {
+  return meals.map(meal => ({
+    ...meal,
+    nutrition: { calories: null, protein: null, carbs: null, fats: null, fibre: null },
+    nutritionStatus: "unavailable until USDA food records are selected",
+  }));
+}
+
+function fitsCookingFacilities(meal, facilities = []) {
+  const limits = facilities.join(" ").toLowerCase();
+  if (!/(no stove|no kitchen|no cooking|microwave only|no cooking equipment)/.test(limits)) return true;
+  return !meal.instructions.some(step => /\b(pan|stove|stovetop|boil|cook|simmer|fry)\b/i.test(step));
+}
+
 export function listFamily(req, res) {
   const rows = db.prepare("SELECT * FROM family_members WHERE user_id = ? ORDER BY id").all(req.user.id);
-  res.json({ success: true, members: rows.map(row => ({ ...row, allergies: jsonArray(row.allergies), restrictions: jsonArray(row.restrictions) })) });
+  res.json({ success: true, members: rows.map(row => ({ ...row, allergies: jsonArray(row.allergies), restrictions: jsonArray(row.restrictions), health_conditions: jsonArray(row.health_conditions), health_goal: row.health_goal || "" })) });
 }
 
 export function saveFamily(req, res) {
-  const { id, name, age, dietaryType, allergies = [], restrictions = [] } = req.body;
+  const { id, name, age, dietaryType, allergies = [], restrictions = [], healthGoal = "", healthConditions = [] } = req.body;
   if (typeof name !== "string" || !name.trim() || name.trim().length > 120) {
     return res.status(400).json({ success: false, message: "Enter a valid family member name." });
   }
@@ -45,17 +67,22 @@ export function saveFamily(req, res) {
   if (
     !Array.isArray(allergies) ||
     !Array.isArray(restrictions) ||
+    !Array.isArray(healthConditions) ||
     !allergies.every(item => typeof item === "string" && item.trim()) ||
-    !restrictions.every(item => typeof item === "string" && item.trim())
+    !restrictions.every(item => typeof item === "string" && item.trim()) ||
+    !healthConditions.every(item => typeof item === "string" && item.trim() && item.length <= 120)
   ) {
     return res.status(400).json({ success: false, message: "Family allergies and restrictions must be lists of values." });
+  }
+  if (typeof healthGoal !== "string" || healthGoal.length > 150) {
+    return res.status(400).json({ success: false, message: "Enter a family health goal of 150 characters or fewer." });
   }
   if (id) {
     const owned = db.prepare("SELECT id FROM family_members WHERE id = ? AND user_id = ?").get(id, req.user.id);
     if (!owned) return res.status(404).json({ success: false, message: "Family member not found." });
-    db.prepare("UPDATE family_members SET name=?, age=?, dietary_type=?, allergies=?, restrictions=? WHERE id=?").run(name.trim(), age, dietaryType.trim(), JSON.stringify(allergies), JSON.stringify(restrictions), id);
+    db.prepare("UPDATE family_members SET name=?, age=?, dietary_type=?, allergies=?, restrictions=?, health_goal=?, health_conditions=? WHERE id=? AND user_id=?").run(name.trim(), age, dietaryType.trim(), JSON.stringify(allergies), JSON.stringify(restrictions), healthGoal.trim(), JSON.stringify(healthConditions), id, req.user.id);
   } else {
-    db.prepare("INSERT INTO family_members (user_id,name,age,dietary_type,allergies,restrictions) VALUES (?,?,?,?,?,?)").run(req.user.id, name.trim(), age, dietaryType.trim(), JSON.stringify(allergies), JSON.stringify(restrictions));
+    db.prepare("INSERT INTO family_members (user_id,name,age,dietary_type,allergies,restrictions,health_goal,health_conditions) VALUES (?,?,?,?,?,?,?,?)").run(req.user.id, name.trim(), age, dietaryType.trim(), JSON.stringify(allergies), JSON.stringify(restrictions), healthGoal.trim(), JSON.stringify(healthConditions));
   }
   res.status(id ? 200 : 201).json({ success: true, message: "Family member saved." });
 }
@@ -78,37 +105,62 @@ export function getRecommendations(req, res) {
   if (budget !== undefined && (!Number.isFinite(Number(budget)) || Number(budget) < 1)) {
     return res.status(400).json({ success: false, message: "Enter a valid meal budget." });
   }
-  const profile = db.prepare("SELECT monthly_budget,dietary_type,living_arrangement,living_mode,health_goal FROM user_profiles WHERE user_id=?").get(req.user.id);
-  const allergyRows = db.prepare("SELECT allergy_name FROM user_allergies WHERE user_id=?").all(req.user.id);
-  const preferenceRows = db.prepare("SELECT preference FROM user_dietary_preferences WHERE user_id=?").all(req.user.id);
-
-  const allergies = allergyRows.map(row => row.allergy_name);
-  const restrictions = preferenceRows.map(row => row.preference);
-
-  if (includeFamily && profile?.living_mode === "Family mode") {
-    const familyRows = db.prepare("SELECT allergies, restrictions FROM family_members WHERE user_id=?").all(req.user.id);
-    for (const member of familyRows) {
-      allergies.push(...jsonArray(member.allergies));
-      restrictions.push(...jsonArray(member.restrictions));
-    }
-  }
-
-  const meals = recommendMeals({
+  const { owner, family, livingMode } = getPersonalization(req.user.id);
+  const ownerRestrictions = [...owner.restrictions, ...conditionRestrictions(owner.healthConditions)];
+  const ownerMeals = recommendMeals({
     mealType,
-    budget: budget ?? 100,
+    budget: budget ?? profileMealBudget(owner.budget),
     availableIngredients,
-    allergies,
-    dietaryType: dietaryType || profile?.dietary_type || "",
-    restrictions,
-    healthGoal: profile?.health_goal || "",
-    livingArrangement: profile?.living_arrangement || "",
-  });
-  res.json({ success: true, meals });
+    allergies: owner.allergies,
+    dietaryType: dietaryType || owner.dietaryType,
+    restrictions: ownerRestrictions,
+    healthGoal: owner.healthGoal,
+    livingArrangement: owner.livingArrangement,
+  }).filter(meal => fitsCookingFacilities(meal, owner.cookingFacilities));
+  const useFamily = includeFamily === true && livingMode === "Family mode" && family.length > 0;
+  if (!useFamily) return res.json({ success: true, meals: hideUnverifiedRecipeNutrition(ownerMeals), familyRecommendations: [], sharedMeals: [], healthConditionCaution: owner.healthConditions.length ? "Health conditions are considered only for explicit ingredient-avoidance terms such as gluten sensitivity or lactose intolerance. Other conditions are not clinically assessed; follow your clinician's advice." : null });
+
+  const familyRecommendations = family.map(member => ({
+    memberId: member.id,
+    memberName: member.name,
+    reason: `Screened for ${[member.dietaryType, ...member.allergies.map(item => `${item} allergy`), ...member.restrictions, ...member.healthConditions].filter(Boolean).join(", ") || "this member's saved profile"}.`,
+    meals: hideUnverifiedRecipeNutrition(recommendMeals({
+      mealType,
+      budget: budget ?? profileMealBudget(owner.budget),
+      availableIngredients,
+      allergies: member.allergies,
+      dietaryType: member.dietaryType,
+      restrictions: [...member.restrictions, ...conditionRestrictions(member.healthConditions)],
+      healthGoal: member.healthGoal,
+      livingArrangement: owner.livingArrangement,
+    }).filter(meal => fitsCookingFacilities(meal, owner.cookingFacilities))),
+  }));
+  const activeOwner = { ...owner, dietaryType: dietaryType || owner.dietaryType };
+  const shared = sharedEligibility(activeOwner, family);
+  const sharedDietSupported = [activeOwner, ...family].every(person => ["vegan", "vegetarian", "eggetarian", "non-vegetarian", "jain", "no specific preference"].includes(String(person.dietaryType || "").trim().toLowerCase()));
+  const sharedMeals = sharedDietSupported ? recommendMeals({
+    mealType,
+    budget: budget ?? profileMealBudget(owner.budget),
+    availableIngredients,
+    allergies: shared.allergies,
+    dietaryType: "No specific preference",
+    restrictions: [...shared.restrictions, ...[activeOwner, ...family].flatMap(person => conditionRestrictions(person.healthConditions))],
+    healthGoal: shared.healthGoal,
+    livingArrangement: shared.livingArrangement,
+    }).filter(meal => [activeOwner, ...family].every(person => !findFoodWarnings(meal.ingredients, {
+    dietaryType: person.dietaryType,
+    allergies: person.allergies,
+      restrictions: [...person.restrictions, ...conditionRestrictions(person.healthConditions)],
+  }).length) && fitsCookingFacilities(meal, owner.cookingFacilities)) : [];
+  const healthConditionCaution = [...owner.healthConditions, ...family.flatMap(person => person.healthConditions)].length
+    ? "Health conditions are considered only for explicit ingredient-avoidance terms such as gluten sensitivity or lactose intolerance. Other conditions are not clinically assessed; follow your clinician's advice."
+    : null;
+  return res.json({ success: true, meals: hideUnverifiedRecipeNutrition(ownerMeals), familyRecommendations, sharedMeals: hideUnverifiedRecipeNutrition(sharedMeals), sharedMealExplanation: sharedMeals.length ? null : "No catalog meal passed every listed family member's dietary, allergy and restriction checks for the available ingredients. Individual alternatives are screened separately.", healthConditionCaution });
 }
 
 export function getPlannerPreferences(req, res) {
   const preferences = db.prepare("SELECT meal_type,budget,available_ingredients,dietary_type FROM planner_preferences WHERE user_id=?").get(req.user.id);
-  const profile = db.prepare("SELECT dietary_type FROM user_profiles WHERE user_id=?").get(req.user.id);
+  const profile = db.prepare("SELECT dietary_type, monthly_budget FROM user_profiles WHERE user_id=?").get(req.user.id);
   if (preferences) {
     return res.json({
       success: true,
@@ -125,7 +177,7 @@ export function getPlannerPreferences(req, res) {
     success: true,
     preferences: {
       mealType: "breakfast",
-      budget: 100,
+      budget: profileMealBudget(profile?.monthly_budget),
       availableIngredients: inventory.map(item => item.name),
       dietaryType: profile?.dietary_type || "Vegetarian",
     },
@@ -175,14 +227,83 @@ export function savePlannerPreferences(req, res) {
 }
 
 export function saveMealPlan(req, res) {
-  const { name, mealType, planDate, budget, ingredients = [], nutrition = {}, estimatedCost, prepTime } = req.body;
+  const { name, mealType, planDate, budget, ingredients = [], estimatedCost, prepTime } = req.body;
   if (!name?.trim()) return res.status(400).json({ success: false, message: "Meal name is required." });
-  const result = db.prepare("INSERT INTO meal_plans (user_id,name,meal_type,plan_date,budget,ingredients,nutrition,estimated_cost,prep_time) VALUES (?,?,?,?,?,?,?,?,?)").run(req.user.id, name.trim(), mealType || "snacks", planDate || null, budget || null, JSON.stringify(ingredients), JSON.stringify(nutrition), estimatedCost || null, prepTime || null);
+  const result = db.prepare("INSERT INTO meal_plans (user_id,name,meal_type,plan_date,budget,ingredients,nutrition,estimated_cost,prep_time) VALUES (?,?,?,?,?,?,?,?,?)").run(req.user.id, name.trim(), mealType || "snacks", planDate || null, budget || null, JSON.stringify(ingredients), JSON.stringify({}), estimatedCost || null, prepTime || null);
   res.status(201).json({ success: true, meal: { id: Number(result.lastInsertRowid) }, message: "Meal plan saved." });
 }
 
+export function saveMealPlanBatch(req, res) {
+  const { durationDays, days, requestKey } = req.body || {};
+  if (typeof requestKey !== "string" || requestKey.length < 10 || requestKey.length > 80) {
+    return res.status(400).json({ success: false, message: "A valid plan request key is required to prevent duplicate plans." });
+  }
+  const existingRequest = db.prepare("SELECT plan_group_id FROM meal_plan_requests WHERE user_id=? AND request_key=?").get(req.user.id, requestKey);
+  if (existingRequest) return res.json({ success: true, plan: { id: existingRequest.plan_group_id, reused: true }, message: "This plan request was already saved." });
+  if (!Number.isInteger(durationDays) || durationDays < 1 || durationDays > 365 || !Array.isArray(days) || days.length !== durationDays) {
+    return res.status(400).json({ success: false, message: "A plan must include between 1 and 365 complete calendar days." });
+  }
+  const ownedFamilyMemberIds = new Set(db.prepare("SELECT id FROM family_members WHERE user_id=?").all(req.user.id).map(row => row.id));
+  const dates = new Set();
+  const valid = days.every(day => {
+    const date = typeof day?.planDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day.planDate) ? new Date(`${day.planDate}T00:00:00Z`) : null;
+    const validDate = date && !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === day.planDate && !dates.has(day.planDate);
+    if (validDate) dates.add(day.planDate);
+    return validDate &&
+    Array.isArray(day.meals) && day.meals.length <= 84 && day.meals.every(meal => typeof meal?.name === "string" && meal.name.trim() &&
+      ["breakfast", "lunch", "snacks", "dinner"].includes(meal.mealType) && Array.isArray(meal.ingredients || []) && typeof (meal.nutrition || {}) === "object" && (meal.available === undefined || typeof meal.available === "boolean") &&
+      ["owner", "shared", "member", undefined].includes(meal.targetScope) &&
+      (meal.targetScope !== "member" || (Number.isInteger(meal.familyMemberId) && ownedFamilyMemberIds.has(meal.familyMemberId))) &&
+      (meal.targetScope === "member" || meal.familyMemberId === undefined || meal.familyMemberId === null));
+  });
+  if (!valid) return res.status(400).json({ success: false, message: "Each plan day needs a valid date and meal entries." });
+  const groupId = randomUUID();
+  const insertDay = db.prepare("INSERT INTO meal_plan_days (user_id,plan_group_id,plan_date) VALUES (?,?,?)");
+  const insertMeal = db.prepare("INSERT INTO meal_plans (user_id,name,meal_type,plan_date,budget,ingredients,nutrition,estimated_cost,prep_time,plan_group_id,status,target_scope,family_member_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  const insertRequest = db.prepare("INSERT INTO meal_plan_requests (user_id,request_key,plan_group_id) VALUES (?,?,?)");
+  const create = db.transaction(() => {
+    insertRequest.run(req.user.id, requestKey, groupId);
+    for (const day of days) {
+      insertDay.run(req.user.id, groupId, day.planDate);
+      for (const meal of day.meals) {
+        insertMeal.run(req.user.id, meal.name.trim(), meal.mealType, day.planDate, meal.budget ?? null, JSON.stringify(meal.ingredients || []), JSON.stringify({}), meal.estimatedCost ?? null, meal.prepTime ?? null, groupId, meal.available === false ? "needs_replacement" : "planned", meal.targetScope || "owner", meal.familyMemberId ?? null);
+      }
+    }
+  });
+  create();
+  res.status(201).json({ success: true, plan: { id: groupId, durationDays, days: days.length }, message: "Multi-day plan saved." });
+}
+
+export function completeMealPlanMeal(req, res) {
+  const result = db.prepare("UPDATE meal_plans SET completed_at=COALESCE(completed_at,CURRENT_TIMESTAMP), status='completed' WHERE id=? AND user_id=?").run(req.params.id, req.user.id);
+  if (!result.changes) return res.status(404).json({ success: false, message: "Planned meal not found." });
+  res.json({ success: true, message: "Planned meal marked complete. This does not record consumption." });
+}
+
+export function replaceMealPlanMeal(req, res) {
+  const meal = req.body || {};
+  if (typeof meal.name !== "string" || !meal.name.trim()) return res.status(400).json({ success: false, message: "Enter a replacement meal name." });
+  const result = db.prepare("UPDATE meal_plans SET name=?, meal_type=COALESCE(?,meal_type), ingredients=?, nutrition=?, estimated_cost=?, prep_time=?, completed_at=NULL, status='planned' WHERE id=? AND user_id=?").run(meal.name.trim(), meal.mealType || null, JSON.stringify(Array.isArray(meal.ingredients) ? meal.ingredients : []), JSON.stringify({}), Number.isFinite(Number(meal.estimatedCost)) ? Number(meal.estimatedCost) : null, Number.isInteger(meal.prepTime) ? meal.prepTime : null, req.params.id, req.user.id);
+  if (!result.changes) return res.status(404).json({ success: false, message: "Planned meal not found." });
+  res.json({ success: true, message: "Planned meal replaced." });
+}
+
+export function completeMealPlanDay(req, res) {
+  const result = db.prepare("UPDATE meal_plan_days SET completed_at=COALESCE(completed_at,CURRENT_TIMESTAMP) WHERE id=? AND user_id=?").run(req.params.id, req.user.id);
+  if (!result.changes) return res.status(404).json({ success: false, message: "Planned day not found." });
+  res.json({ success: true, message: "Plan activity marked complete. This does not record meals as consumed." });
+}
+
+export function listMealPlanDays(req, res) {
+  const days = db.prepare(`SELECT d.*,
+    (SELECT COUNT(*) FROM meal_plans p WHERE p.user_id=d.user_id AND p.plan_group_id=d.plan_group_id AND p.plan_date=d.plan_date) AS meal_count,
+    (SELECT COUNT(*) FROM meal_plans p WHERE p.user_id=d.user_id AND p.plan_group_id=d.plan_group_id AND p.plan_date=d.plan_date AND p.completed_at IS NOT NULL) AS completed_meals
+    FROM meal_plan_days d WHERE d.user_id=? ORDER BY d.plan_date DESC, d.id DESC`).all(req.user.id);
+  res.json({ success: true, days });
+}
+
 export function listMealPlans(req, res) {
-  const rows = db.prepare("SELECT * FROM meal_plans WHERE user_id=? ORDER BY created_at DESC, id DESC").all(req.user.id);
+  const rows = db.prepare("SELECT p.*, f.name AS family_member_name FROM meal_plans p LEFT JOIN family_members f ON f.id=p.family_member_id AND f.user_id=p.user_id WHERE p.user_id=? ORDER BY p.created_at DESC, p.id DESC").all(req.user.id);
   res.json({ success: true, mealPlans: rows.map(row => ({ ...row, ingredients: jsonArray(row.ingredients), nutrition: jsonObject(row.nutrition) })) });
 }
 
@@ -246,6 +367,37 @@ export function markMealEaten(req, res) {
 export function listMealHistory(req, res) {
   const rows = db.prepare("SELECT * FROM meal_history WHERE user_id=? ORDER BY eaten_at DESC, id DESC").all(req.user.id);
   res.json({ success: true, history: rows.map(row => ({ ...row, nutritionDetails: jsonArray(row.nutrition_details) })) });
+}
+
+export function listPersonalizedSwaps(req, res) {
+  const { owner } = getPersonalization(req.user.id);
+  const meals = db.prepare("SELECT nutrition_details FROM meal_history WHERE user_id=? ORDER BY eaten_at DESC, id DESC").all(req.user.id);
+  const records = meals.flatMap(row => jsonArray(row.nutrition_details)).map(item => {
+    const grams = Number(item.grams);
+    if (!(grams > 0) || !item.nutrition) return null;
+    const per100 = Object.fromEntries(["calories", "protein", "carbs", "fats", "fibre", "sugar"].map(key => {
+      const value = item.nutrition[key];
+      return [key, Number.isFinite(Number(value)) ? Math.round(Number(value) / grams * 1000) / 10 : null];
+    }));
+    return { foodName: item.foodName, fdcId: item.fdcId, dataType: item.dataType, nutrition: per100 };
+  }).filter(item => item && Object.values(item.nutrition).some(value => value !== null));
+  const unique = [...new Map(records.map(item => [`${item.fdcId}:${item.foodName.toLowerCase()}`, item])).values()];
+  const goal = owner.healthGoal.toLowerCase();
+  const rows = [];
+  for (const current of unique) {
+    for (const alternative of unique) {
+      if (current === alternative || current.foodName.toLowerCase() === alternative.foodName.toLowerCase()) continue;
+      if (findFoodWarnings([alternative.foodName], owner).length) continue;
+      const hasComparable = ["calories", "protein", "carbs", "fats"].every(key => Number.isFinite(current.nutrition[key]) && Number.isFinite(alternative.nutrition[key]));
+      if (!hasComparable) continue;
+      let reason = "";
+      if (/weight loss|reduce weight|manage weight/.test(goal) && alternative.nutrition.calories < current.nutrition.calories * 0.9) reason = "At least 10% fewer calories per 100 g in the selected USDA records.";
+      else if (/muscle|strength|higher protein/.test(goal) && alternative.nutrition.protein > current.nutrition.protein * 1.15) reason = "At least 15% more protein per 100 g in the selected USDA records.";
+      if (!reason) continue;
+      rows.push({ current, alternative, reason, basis: "Per 100 g, calculated from your saved USDA-selected meal records." });
+    }
+  }
+  res.json({ success: true, swaps: rows.slice(0, 30), sourceRecordCount: unique.length });
 }
 
 export function deleteMealHistory(req, res) {
@@ -364,17 +516,19 @@ export function assistant(req, res) {
 }
 
 export function getAssistantProfile(req, res) {
-  const setting = db.prepare("SELECT assistant_nickname, assistant_nickname_skipped FROM user_settings WHERE user_id=?").get(req.user.id);
-  res.json({ success: true, assistant: { nickname: setting?.assistant_nickname || "", skipped: Boolean(setting?.assistant_nickname_skipped) } });
+  const setting = db.prepare("SELECT assistant_nickname, assistant_nickname_skipped, assistant_avatar, assistant_theme FROM user_settings WHERE user_id=?").get(req.user.id);
+  res.json({ success: true, assistant: { nickname: setting?.assistant_nickname || "", skipped: Boolean(setting?.assistant_nickname_skipped), avatar: setting?.assistant_avatar || "leaf", theme: setting?.assistant_theme || "sage" } });
 }
 
 export function saveAssistantProfile(req, res) {
   const nickname = req.body?.nickname;
   const skipped = req.body?.skipped;
-  if (typeof skipped !== "boolean" || (!skipped && (typeof nickname !== "string" || nickname.trim().length < 1 || nickname.trim().length > 40))) {
+  const avatar = req.body?.avatar ?? db.prepare("SELECT assistant_avatar FROM user_settings WHERE user_id=?").get(req.user.id)?.assistant_avatar ?? "leaf";
+  const theme = req.body?.theme ?? db.prepare("SELECT assistant_theme FROM user_settings WHERE user_id=?").get(req.user.id)?.assistant_theme ?? "sage";
+  if (typeof skipped !== "boolean" || (!skipped && (typeof nickname !== "string" || nickname.trim().length < 1 || nickname.trim().length > 40)) || !["leaf", "bowl", "spark"].includes(avatar) || !["sage", "sand", "night"].includes(theme)) {
     return res.status(400).json({ success: false, message: "Enter a nickname up to 40 characters or skip this step." });
   }
   const value = skipped ? null : nickname.trim();
-  db.prepare("INSERT INTO user_settings (user_id, assistant_nickname, assistant_nickname_skipped) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET assistant_nickname=excluded.assistant_nickname, assistant_nickname_skipped=excluded.assistant_nickname_skipped, updated_at=CURRENT_TIMESTAMP").run(req.user.id, value, skipped ? 1 : 0);
-  res.json({ success: true, assistant: { nickname: value || "", skipped } });
+  db.prepare("INSERT INTO user_settings (user_id, assistant_nickname, assistant_nickname_skipped, assistant_avatar, assistant_theme) VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET assistant_nickname=excluded.assistant_nickname, assistant_nickname_skipped=excluded.assistant_nickname_skipped, assistant_avatar=excluded.assistant_avatar, assistant_theme=excluded.assistant_theme, updated_at=CURRENT_TIMESTAMP").run(req.user.id, value, skipped ? 1 : 0, avatar, theme);
+  res.json({ success: true, assistant: { nickname: value || "", skipped, avatar, theme } });
 }

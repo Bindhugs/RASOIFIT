@@ -1,25 +1,14 @@
 import "./test-env-guard.js";
-import express from "express";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import db from "../database/db.js";
 import "../database/schema.js";
-import { authenticateUser } from "../middleware/authMiddleware.js";
-import authRoutes from "../routes/authRoutes.js";
 import { generateToken, hashPassword } from "../services/authService.js";
 import {
   createPasswordResetToken,
   resetPassword,
 } from "../services/passwordResetService.js";
 
-const app = express();
-app.use(express.json());
-app.use("/api/auth", authRoutes);
-app.get("/protected", authenticateUser, (req, res) => {
-  res.json({ success: true, userId: req.user.id });
-});
-
-let server;
 let userId;
 
 async function post(baseUrl, route, body) {
@@ -39,9 +28,7 @@ async function runTests() {
     ).run(email, passwordHash);
     userId = Number(inserted.lastInsertRowid);
 
-    server = app.listen(0);
-    await new Promise(resolve => server.once("listening", resolve));
-    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const baseUrl = process.env.RASOIFIT_TEST_API_BASE_URL;
 
     const oldToken = generateToken(userId);
     const legacyToken = jwt.sign(
@@ -49,13 +36,13 @@ async function runTests() {
       process.env.JWT_SECRET,
       { expiresIn: "1h" }
     );
-    const beforeReset = await fetch(`${baseUrl}/protected`, {
+    const beforeReset = await fetch(`${baseUrl}/profile`, {
       headers: { Authorization: `Bearer ${oldToken}` },
     });
-    const legacyBeforeReset = await fetch(`${baseUrl}/protected`, {
+    const legacyBeforeReset = await fetch(`${baseUrl}/profile`, {
       headers: { Authorization: `Bearer ${legacyToken}` },
     });
-    if (beforeReset.status !== 200 || legacyBeforeReset.status !== 200) {
+    if (beforeReset.status !== 404 || legacyBeforeReset.status !== 404) {
       throw new Error("A newly issued authentication token was rejected.");
     }
 
@@ -64,10 +51,10 @@ async function runTests() {
       throw new Error("Password reset failed during token invalidation test.");
     }
 
-    const afterReset = await fetch(`${baseUrl}/protected`, {
+    const afterReset = await fetch(`${baseUrl}/profile`, {
       headers: { Authorization: `Bearer ${oldToken}` },
     });
-    const legacyAfterReset = await fetch(`${baseUrl}/protected`, {
+    const legacyAfterReset = await fetch(`${baseUrl}/profile`, {
       headers: { Authorization: `Bearer ${legacyToken}` },
     });
     if (afterReset.status !== 401 || legacyAfterReset.status !== 401) {
@@ -75,42 +62,37 @@ async function runTests() {
     }
 
     const newToken = generateToken(userId);
-    const afterLogin = await fetch(`${baseUrl}/protected`, {
+    const afterLogin = await fetch(`${baseUrl}/profile`, {
       headers: { Authorization: `Bearer ${newToken}` },
     });
-    if (afterLogin.status !== 200) {
+    if (afterLogin.status !== 404) {
       throw new Error("A newly issued JWT was rejected after password reset.");
     }
     console.log("PASS: Password reset immediately invalidates existing JWTs");
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await post(`${baseUrl}/api/auth`, "/forgot-password", {});
+      const response = await post(baseUrl, "/auth/forgot-password", {});
       if (response.status !== 400) {
         throw new Error(`Forgot-password request ${attempt + 1} was unexpectedly rate limited.`);
       }
     }
-    const limitedForgotPassword = await post(`${baseUrl}/api/auth`, "/forgot-password", {});
+    const limitedForgotPassword = await post(baseUrl, "/auth/forgot-password", {});
     if (limitedForgotPassword.status !== 429) {
       throw new Error("Forgot-password endpoint did not enforce its request limit.");
     }
 
     for (let attempt = 0; attempt < 10; attempt += 1) {
-      const response = await post(`${baseUrl}/api/auth`, "/reset-password", {});
+      const response = await post(baseUrl, "/auth/reset-password", {});
       if (response.status !== 400) {
         throw new Error(`Reset-password request ${attempt + 1} was unexpectedly rate limited.`);
       }
     }
-    const limitedResetPassword = await post(`${baseUrl}/api/auth`, "/reset-password", {});
+    const limitedResetPassword = await post(baseUrl, "/auth/reset-password", {});
     if (limitedResetPassword.status !== 429) {
       throw new Error("Reset-password endpoint did not enforce its request limit.");
     }
     console.log("PASS: Forgot-password and reset-password rate limits");
   } finally {
-    if (server) {
-      await new Promise((resolve, reject) => {
-        server.close(error => error ? reject(error) : resolve());
-      });
-    }
     if (userId) db.prepare("DELETE FROM users WHERE id = ?").run(userId);
     db.close();
   }
@@ -118,5 +100,6 @@ async function runTests() {
 
 runTests().catch(error => {
   console.error("TEST FAILED:", error.message);
+  if (error.cause?.code) console.error("Failure code:", error.cause.code);
   process.exitCode = 1;
 });

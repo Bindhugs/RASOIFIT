@@ -17,6 +17,8 @@ const PORT = process.env.PORT || 3000;
 // Middleware
 app.use(cors());
 app.use("/api/app/nutrition/analyze-image", express.json({ limit: "7mb" }));
+// A 365-day family calendar can contain up to four meals for each of 21 people per day.
+app.use("/api/app/meal-plans/batch", express.json({ limit: "16mb" }));
 app.use(express.json());
 
 app.use("/api/auth", authRoutes);

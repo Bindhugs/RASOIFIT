@@ -2,8 +2,10 @@ import express from "express";
 import { authenticateUser } from "../middleware/authMiddleware.js";
 import {
   listFamily, saveFamily, deleteFamily, listIngredients,
-  getRecommendations, getPlannerPreferences, savePlannerPreferences, saveMealPlan, listMealPlans, deleteMealPlan,
+  getRecommendations, getPlannerPreferences, savePlannerPreferences, saveMealPlan, saveMealPlanBatch, listMealPlans, deleteMealPlan,
+  completeMealPlanMeal, replaceMealPlanMeal, completeMealPlanDay, listMealPlanDays,
   markMealEaten, listMealHistory, deleteMealHistory,
+  listPersonalizedSwaps,
   analyzeFoodPhoto,
   getSettings, saveSettings, assistant, getAssistantProfile, saveAssistantProfile,
 } from "../controllers/appController.js";
@@ -24,10 +26,16 @@ router.post("/recommendations", getRecommendations);
 router.get("/planner-preferences", getPlannerPreferences);
 router.put("/planner-preferences", savePlannerPreferences);
 router.post("/meal-plans", saveMealPlan);
+router.post("/meal-plans/batch", saveMealPlanBatch);
 router.get("/meal-plans", listMealPlans);
+router.get("/meal-plan-days", listMealPlanDays);
+router.put("/meal-plans/:id/complete", completeMealPlanMeal);
+router.put("/meal-plans/:id/replace", replaceMealPlanMeal);
+router.put("/meal-plan-days/:id/complete", completeMealPlanDay);
 router.delete("/meal-plans/:id", deleteMealPlan);
 router.post("/meal-history", markMealEaten);
 router.get("/meal-history", listMealHistory);
+router.get("/personalized-swaps", listPersonalizedSwaps);
 router.delete("/meal-history/:id", deleteMealHistory);
 router.post("/nutrition/search", searchNutritionFoods);
 router.get("/nutrition/food/:fdcId", getNutritionFoodDetails);

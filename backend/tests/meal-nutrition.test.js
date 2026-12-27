@@ -16,6 +16,7 @@ test("diet filters and ingredient changes select appropriate meals", () => {
   assert(!names("Eggetarian").includes("Chicken Rice Bowl"));
   assert(names("Non-vegetarian").includes("Chicken Rice Bowl"));
   assert(names("Non-vegetarian").includes("Dal Rice Bowl"));
+  assert(!recommendMeals({ mealType: "lunch", availableIngredients: ["potato", "onion", "garlic", "rice", "dal", "tomato", "spinach"], dietaryType: "Jain" }).some(meal => meal.ingredients.some(item => /potato|onion|garlic/i.test(item))));
   const find = availableIngredients => recommendMeals({ mealType: "breakfast", dietaryType: "Vegetarian", availableIngredients });
   assert(find(["oats"]).some(meal => meal.name === "Masala Oats"));
   assert(!find(["banana"]).some(meal => meal.name === "Masala Oats"));
@@ -32,6 +33,7 @@ test("allergies, restrictions and vegan exclusions apply to recipes and swaps", 
   assert(!meals.some(meal => meal.name === "Banana Oat Porridge"));
   assert.equal(findFoodWarnings(["honey", "egg", "milk"], { dietaryType: "Vegan" }).length, 3);
   assert(findFoodWarnings(["peanut"], { allergies: ["peanuts"] }).length);
+  assert(findFoodWarnings(["onion", "garlic"], { dietaryType: "Jain" }).length === 2);
   const swaps = suggestAlternatives("milk", { dietaryType: "Vegan", allergies: ["peanut"], restrictions: ["gluten-free"] });
   assert(swaps.every(swap => !["milk", "egg", "chicken", "paneer", "yogurt", "peanut", "wheat flour"].includes(swap.name)));
 });

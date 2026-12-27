@@ -28,6 +28,8 @@ db.exec(`
     living_arrangement TEXT,
     monthly_budget REAL,
     health_goal TEXT,
+    health_conditions TEXT NOT NULL DEFAULT '[]',
+    cooking_facilities TEXT NOT NULL DEFAULT '[]',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -55,6 +57,8 @@ db.exec(`
     dietary_type TEXT,
     allergies TEXT DEFAULT '[]',
     restrictions TEXT DEFAULT '[]',
+    health_goal TEXT,
+    health_conditions TEXT NOT NULL DEFAULT '[]',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -91,6 +95,8 @@ db.exec(`
     estimated_cost REAL,
     prep_time INTEGER,
     status TEXT DEFAULT 'planned',
+    plan_group_id TEXT,
+    completed_at DATETIME,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -112,6 +118,27 @@ db.exec(`
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
 
+  CREATE TABLE IF NOT EXISTS meal_plan_days (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    plan_group_id TEXT NOT NULL,
+    plan_date TEXT NOT NULL,
+    completed_at DATETIME,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, plan_group_id, plan_date),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS meal_plan_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    request_key TEXT NOT NULL,
+    plan_group_id TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, request_key),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
   CREATE TABLE IF NOT EXISTS user_settings (
     user_id INTEGER PRIMARY KEY,
     theme TEXT DEFAULT 'light',
@@ -119,6 +146,8 @@ db.exec(`
     notifications INTEGER DEFAULT 1,
     assistant_nickname TEXT,
     assistant_nickname_skipped INTEGER NOT NULL DEFAULT 0,
+    assistant_avatar TEXT NOT NULL DEFAULT 'leaf',
+    assistant_theme TEXT NOT NULL DEFAULT 'sage',
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -131,6 +160,12 @@ if (!userSettingsColumns.some(column => column.name === "assistant_nickname")) {
 if (!userSettingsColumns.some(column => column.name === "assistant_nickname_skipped")) {
   db.exec("ALTER TABLE user_settings ADD COLUMN assistant_nickname_skipped INTEGER NOT NULL DEFAULT 0");
 }
+if (!userSettingsColumns.some(column => column.name === "assistant_avatar")) {
+  db.exec("ALTER TABLE user_settings ADD COLUMN assistant_avatar TEXT NOT NULL DEFAULT 'leaf'");
+}
+if (!userSettingsColumns.some(column => column.name === "assistant_theme")) {
+  db.exec("ALTER TABLE user_settings ADD COLUMN assistant_theme TEXT NOT NULL DEFAULT 'sage'");
+}
 
 const userColumns = db.prepare("PRAGMA table_info(users)").all();
 if (!userColumns.some(column => column.name === "token_version")) {
@@ -141,6 +176,36 @@ const profileColumns = db.prepare("PRAGMA table_info(user_profiles)").all();
 if (!profileColumns.some(column => column.name === "living_mode")) {
   db.exec("ALTER TABLE user_profiles ADD COLUMN living_mode TEXT NOT NULL DEFAULT 'Single mode'");
 }
+if (!profileColumns.some(column => column.name === "cooking_facilities")) {
+  db.exec("ALTER TABLE user_profiles ADD COLUMN cooking_facilities TEXT NOT NULL DEFAULT '[]'");
+}
+if (!profileColumns.some(column => column.name === "health_conditions")) {
+  db.exec("ALTER TABLE user_profiles ADD COLUMN health_conditions TEXT NOT NULL DEFAULT '[]'");
+}
+
+const familyColumns = db.prepare("PRAGMA table_info(family_members)").all();
+if (!familyColumns.some(column => column.name === "health_goal")) {
+  db.exec("ALTER TABLE family_members ADD COLUMN health_goal TEXT");
+}
+if (!familyColumns.some(column => column.name === "health_conditions")) {
+  db.exec("ALTER TABLE family_members ADD COLUMN health_conditions TEXT NOT NULL DEFAULT '[]'");
+}
+
+const mealPlanColumns = db.prepare("PRAGMA table_info(meal_plans)").all();
+if (!mealPlanColumns.some(column => column.name === "plan_group_id")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN plan_group_id TEXT");
+}
+if (!mealPlanColumns.some(column => column.name === "completed_at")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN completed_at DATETIME");
+}
+if (!mealPlanColumns.some(column => column.name === "family_member_id")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN family_member_id INTEGER");
+}
+if (!mealPlanColumns.some(column => column.name === "target_scope")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN target_scope TEXT NOT NULL DEFAULT 'owner'");
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_meal_plans_user_group_date ON meal_plans(user_id, plan_group_id, plan_date)");
+db.exec("CREATE INDEX IF NOT EXISTS idx_meal_plan_days_user_group_date ON meal_plan_days(user_id, plan_group_id, plan_date)");
 
 const plannerPreferenceColumns = db.prepare("PRAGMA table_info(planner_preferences)").all();
 if (!plannerPreferenceColumns.some(column => column.name === "dietary_type")) {

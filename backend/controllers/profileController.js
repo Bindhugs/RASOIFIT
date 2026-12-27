@@ -7,7 +7,7 @@ export function getProfile(req, res) {
   try {
     const profile = db.prepare(`
       SELECT display_name, age, dietary_type,
-             living_arrangement, living_mode, monthly_budget, health_goal
+             living_arrangement, living_mode, monthly_budget, health_goal, health_conditions, cooking_facilities
       FROM user_profiles
       WHERE user_id = ?
     `).get(req.user.id);
@@ -37,6 +37,8 @@ export function getProfile(req, res) {
         ...profile,
         allergies: allergies.map(item => item.allergy_name),
         preferences: preferences.map(item => item.preference),
+        cooking_facilities: JSON.parse(profile.cooking_facilities || "[]"),
+        health_conditions: JSON.parse(profile.health_conditions || "[]"),
       },
     });
 
@@ -94,9 +96,11 @@ export function saveProfile(req, res) {
       livingMode,
       monthlyBudget,
       healthGoal,
+      healthConditions = [],
       allergies = [],
       preferences,
       familyMembers,
+      cookingFacilities = [],
     } = req.body;
 
     const savedLivingArrangement = livingArrangement === "With family" ? "Home" : livingArrangement;
@@ -129,8 +133,12 @@ export function saveProfile(req, res) {
       !Number.isFinite(monthlyBudget) ||
       monthlyBudget < 0 ||
       !Array.isArray(allergies) ||
+      !Array.isArray(healthConditions) ||
+      !Array.isArray(cookingFacilities) ||
       (preferences !== undefined && !Array.isArray(preferences)) ||
       !allergies.every(item => typeof item === "string" && item.trim()) ||
+      !healthConditions.every(item => typeof item === "string" && item.trim() && item.length <= 120) ||
+      !cookingFacilities.every(item => typeof item === "string" && item.trim() && item.length <= 100) ||
       (preferences !== undefined && !preferences.every(item => typeof item === "string" && item.trim()))
     ) {
       return res.status(400).json({
@@ -166,6 +174,8 @@ export function saveProfile(req, res) {
           member.dietaryType.trim().length > 100 ||
           !Array.isArray(member.allergies) ||
           !Array.isArray(member.restrictions) ||
+          (member.healthGoal !== undefined && (typeof member.healthGoal !== "string" || member.healthGoal.length > 150)) ||
+          (member.healthConditions !== undefined && (!Array.isArray(member.healthConditions) || !member.healthConditions.every(item => typeof item === "string" && item.trim() && item.length <= 120))) ||
           !member.allergies.every(item => typeof item === "string" && item.trim()) ||
           !member.restrictions.every(item => typeof item === "string" && item.trim()) ||
           (member.id !== undefined && member.id !== null && (!Number.isInteger(member.id) || member.id < 1)) ||
@@ -196,9 +206,9 @@ export function saveProfile(req, res) {
       db.prepare(`
         INSERT INTO user_profiles (
           user_id, display_name, age, dietary_type,
-          living_arrangement, living_mode, monthly_budget, health_goal
+          living_arrangement, living_mode, monthly_budget, health_goal, health_conditions, cooking_facilities
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(user_id) DO UPDATE SET
           display_name = excluded.display_name,
           age = excluded.age,
@@ -207,6 +217,8 @@ export function saveProfile(req, res) {
           living_mode = excluded.living_mode,
           monthly_budget = excluded.monthly_budget,
           health_goal = excluded.health_goal,
+          health_conditions = excluded.health_conditions,
+          cooking_facilities = excluded.cooking_facilities,
           updated_at = CURRENT_TIMESTAMP
       `).run(
         req.user.id,
@@ -216,7 +228,9 @@ export function saveProfile(req, res) {
         savedLivingArrangement,
         savedLivingMode,
         monthlyBudget,
-        healthGoal.trim()
+        healthGoal.trim(),
+        JSON.stringify([...new Set(healthConditions.map(item => item.trim()))]),
+        JSON.stringify([...new Set(cookingFacilities.map(item => item.trim()))])
       );
 
       db.prepare(
@@ -257,12 +271,12 @@ export function saveProfile(req, res) {
 
         const updateMember = db.prepare(`
           UPDATE family_members
-          SET name = ?, age = ?, dietary_type = ?, allergies = ?, restrictions = ?
+          SET name = ?, age = ?, dietary_type = ?, allergies = ?, restrictions = ?, health_goal = ?, health_conditions = ?
           WHERE id = ? AND user_id = ?
         `);
         const insertMember = db.prepare(`
-          INSERT INTO family_members (user_id, name, age, dietary_type, allergies, restrictions)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO family_members (user_id, name, age, dietary_type, allergies, restrictions, health_goal, health_conditions)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const member of familyMembers) {
           const values = [
@@ -271,6 +285,8 @@ export function saveProfile(req, res) {
             member.dietaryType.trim(),
             JSON.stringify(member.allergies.map(item => item.trim())),
             JSON.stringify(member.restrictions.map(item => item.trim())),
+            typeof member.healthGoal === "string" ? member.healthGoal.trim() : "",
+            JSON.stringify([...new Set((member.healthConditions || []).map(item => item.trim()))]),
           ];
           if (member.id != null) {
             updateMember.run(...values, member.id, req.user.id);

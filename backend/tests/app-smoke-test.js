@@ -62,10 +62,10 @@ try {
     throw new Error("A new account should receive the optional assistant nickname prompt.");
   }
   await request("/app/assistant-profile", {
-    method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false }),
+    method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false, avatar: "spark", theme: "sand" }),
   });
   const savedAssistantProfile = await request("/app/assistant-profile", { headers });
-  if (savedAssistantProfile.assistant.nickname !== "Raso") throw new Error("Assistant nickname did not persist for this account.");
+  if (savedAssistantProfile.assistant.nickname !== "Raso" || savedAssistantProfile.assistant.avatar !== "spark" || savedAssistantProfile.assistant.theme !== "sand") throw new Error("Assistant nickname or appearance did not persist for this account.");
   const assistantReply = await request("/app/assistant", { method: "POST", headers, body: JSON.stringify({ message: "What about allergies?" }) });
   if (!assistantReply.reply.includes("egg") || !assistantReply.reply.includes("cannot guarantee")) {
     throw new Error("Assistant did not use the saved allergy or clearly explain its limits.");
@@ -244,6 +244,22 @@ try {
   }
   console.log("PASS: Meal history nutrition, persistence, deletion validation and user isolation");
 
+  db.prepare("UPDATE user_profiles SET health_goal=? WHERE user_id=?").run("Weight loss", registered.user.id);
+  await request("/app/meal-history", {
+    method: "POST", headers,
+    body: JSON.stringify({ mealName: "USDA comparison fixture", portion: "100 g each", calories: 700, protein: 22, carbs: 60, fats: 20, fibre: 8,
+      nutritionDetails: [
+        { fdcId: 201, foodName: "Recorded higher energy item", dataType: "Foundation", portionDescription: "100 g", grams: 100, referenceGrams: 100, nutrition: { calories: 400, protein: 10, carbs: 45, fats: 18, fibre: 3, sugar: null } },
+        { fdcId: 202, foodName: "Recorded lower energy item", dataType: "Foundation", portionDescription: "100 g", grams: 100, referenceGrams: 100, nutrition: { calories: 300, protein: 12, carbs: 40, fats: 8, fibre: 5, sugar: null } },
+      ] }),
+  });
+  const personalizedSwaps = await request("/app/personalized-swaps", { headers });
+  const privateSwaps = await request("/app/personalized-swaps", { headers: secondHeaders });
+  if (!personalizedSwaps.swaps.some(item => item.reason.includes("10% fewer calories per 100 g")) || privateSwaps.swaps.length !== 0) {
+    throw new Error("Personalized swaps did not use comparable user-owned USDA records and the saved goal.");
+  }
+  console.log("PASS: Healthy swaps compare only user-owned recorded USDA foods with matching profile rules");
+
   db.prepare("INSERT INTO ingredients (user_id,name) VALUES (?,?)").run(secondUser.user.id, "banana");
   const secondInventory = await request("/app/ingredients", { headers: secondHeaders });
   const firstInventory = await request("/app/ingredients", { headers });
@@ -269,6 +285,50 @@ try {
     throw new Error("Saved meal plan was not listed.");
   }
   await request(`/app/meal-plans/${savedPlan.meal.id}`, { method: "DELETE", headers });
+
+  const calendarPlan = await request("/app/meal-plans/batch", {
+    method: "POST", headers,
+    body: JSON.stringify({ requestKey: "app-smoke-calendar-request-1", durationDays: 2, days: [
+      { planDate: "2026-12-27", meals: [{ name: "Plan-only oats", mealType: "breakfast", ingredients: ["oats"], nutrition: {} }] },
+      { planDate: "2026-12-28", meals: [{ name: "Plan-only rice", mealType: "dinner", ingredients: ["rice"], nutrition: {} }] },
+    ] }),
+  });
+  if (calendarPlan.plan.durationDays !== 2 || calendarPlan.plan.days !== 2) throw new Error("Custom multi-day plan length was not saved.");
+  const duplicateCalendarPlan = await request("/app/meal-plans/batch", {
+    method: "POST", headers,
+    body: JSON.stringify({ requestKey: "app-smoke-calendar-request-1", durationDays: 2, days: [
+      { planDate: "2026-12-27", meals: [{ name: "Plan-only oats", mealType: "breakfast", ingredients: ["oats"], nutrition: {} }] },
+      { planDate: "2026-12-28", meals: [{ name: "Plan-only rice", mealType: "dinner", ingredients: ["rice"], nutrition: {} }] },
+    ] }),
+  });
+  if (duplicateCalendarPlan.plan.id !== calendarPlan.plan.id || !duplicateCalendarPlan.plan.reused) throw new Error("A retried plan request created a second plan.");
+  const savedCalendarMeals = await request("/app/meal-plans", { headers });
+  const savedCalendarDays = await request("/app/meal-plan-days", { headers });
+  const planOnlyMeal = savedCalendarMeals.mealPlans.find(item => item.name === "Plan-only oats");
+  const mealToReplace = savedCalendarMeals.mealPlans.find(item => item.name === "Plan-only rice");
+  const planOnlyDay = savedCalendarDays.days.find(item => item.plan_group_id === calendarPlan.plan.id && item.plan_date === "2026-12-27");
+  if (!planOnlyMeal || !mealToReplace || !planOnlyDay || planOnlyDay.meal_count !== 1 || planOnlyDay.completed_meals !== 0 || Object.keys(planOnlyMeal.nutrition).length) throw new Error("Saved planning calendar did not persist its day, meals and unavailable nutrition state.");
+  await request(`/app/meal-plans/${mealToReplace.id}/replace`, { method: "PUT", headers, body: JSON.stringify({ name: "Replacement rice meal", mealType: "dinner", ingredients: ["rice"], nutrition: { calories: 9999 } }) });
+  const afterPlanReplacement = await request("/app/meal-plans", { headers });
+  if (!afterPlanReplacement.mealPlans.some(item => item.id === planOnlyMeal.id && item.name === "Plan-only oats") || !afterPlanReplacement.mealPlans.some(item => item.id === mealToReplace.id && item.name === "Replacement rice meal" && Object.keys(item.nutrition).length === 0)) throw new Error("Replacing one plan meal removed another planned meal or stored unverified nutrition.");
+  await request(`/app/meal-plans/${planOnlyMeal.id}/complete`, { method: "PUT", headers });
+  await request(`/app/meal-plan-days/${planOnlyDay.id}/complete`, { method: "PUT", headers });
+  const completedCalendarDays = await request("/app/meal-plan-days", { headers });
+  const actualHistoryAfterPlanning = await request("/app/meal-history", { headers });
+  if (!completedCalendarDays.days.find(item => item.id === planOnlyDay.id)?.completed_at || actualHistoryAfterPlanning.history.some(item => item.meal_name.startsWith("Plan-only"))) {
+    throw new Error("Plan completion was not persisted separately from consumed meal history.");
+  }
+  const crossAccountPlanCompletion = await fetch(`${baseUrl}/app/meal-plans/${planOnlyMeal.id}/complete`, { method: "PUT", headers: secondHeaders });
+  if (crossAccountPlanCompletion.status !== 404) throw new Error("Another account was able to complete a private planned meal.");
+  const familyMemberId = Number(db.prepare("INSERT INTO family_members (user_id,name,age,dietary_type) VALUES (?,?,?,?)").run(registered.user.id, "Private plan member", 20, "Vegetarian").lastInsertRowid);
+  await request("/app/meal-plans/batch", { method: "POST", headers, body: JSON.stringify({ requestKey: "app-smoke-member-calendar-1", durationDays: 1, days: [{ planDate: "2026-12-29", meals: [{ name: "Member meal", mealType: "lunch", ingredients: ["rice"], targetScope: "member", familyMemberId }] }] }) });
+  const memberPlans = await request("/app/meal-plans", { headers });
+  if (!memberPlans.mealPlans.some(item => item.name === "Member meal" && item.family_member_name === "Private plan member" && item.target_scope === "member")) throw new Error("Family-specific plan ownership was not persisted or displayed.");
+  const foreignMember = await fetch(`${baseUrl}/app/meal-plans/batch`, { method: "POST", headers: secondHeaders, body: JSON.stringify({ requestKey: "app-smoke-member-calendar-foreign", durationDays: 1, days: [{ planDate: "2026-12-29", meals: [{ name: "Foreign member meal", mealType: "lunch", ingredients: [], targetScope: "member", familyMemberId }] }] }) });
+  if (foreignMember.status !== 400) throw new Error("A plan accepted a family member owned by another account.");
+  const invalidDuration = await fetch(`${baseUrl}/app/meal-plans/batch`, { method: "POST", headers, body: JSON.stringify({ durationDays: 366, days: [] }) });
+  if (invalidDuration.status !== 400) throw new Error("An unsupported custom planning duration was accepted.");
+  console.log("PASS: Custom multi-day and family-specific plans, completion persistence, consumption separation and user isolation");
 
   const checkedRoutes = await Promise.all([
     fetch(`${baseUrl}/app/shopping`, { headers }),
