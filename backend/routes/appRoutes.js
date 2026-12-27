@@ -3,7 +3,7 @@ import { authenticateUser } from "../middleware/authMiddleware.js";
 import {
   listFamily, saveFamily, deleteFamily, listIngredients,
   getRecommendations, getPlannerPreferences, savePlannerPreferences, saveMealPlan, saveMealPlanBatch, listMealPlans, deleteMealPlan,
-  completeMealPlanMeal, replaceMealPlanMeal, completeMealPlanDay, listMealPlanDays,
+  completeMealPlanMeal, completeFamilyMemberMeal, removeFamilyMemberMealAssignment, replaceFamilyMemberMeal, replaceMealPlanMeal, completeMealPlanDay, listMealPlanDays,
   markMealEaten, listMealHistory, deleteMealHistory,
   listPersonalizedSwaps,
   analyzeFoodPhoto,
@@ -30,6 +30,9 @@ router.post("/meal-plans/batch", saveMealPlanBatch);
 router.get("/meal-plans", listMealPlans);
 router.get("/meal-plan-days", listMealPlanDays);
 router.put("/meal-plans/:id/complete", completeMealPlanMeal);
+router.put("/meal-plans/:id/family-members/:familyMemberId/complete", completeFamilyMemberMeal);
+router.delete("/meal-plans/:id/family-members/:familyMemberId", removeFamilyMemberMealAssignment);
+router.put("/meal-plans/:id/family-members/:familyMemberId/replace", replaceFamilyMemberMeal);
 router.put("/meal-plans/:id/replace", replaceMealPlanMeal);
 router.put("/meal-plan-days/:id/complete", completeMealPlanDay);
 router.delete("/meal-plans/:id", deleteMealPlan);

@@ -39,6 +39,20 @@ test("selected-record preview scaling matches backend quantities and preserves u
   });
 });
 
+test("nutrition scaling preserves a measured zero and never converts missing nutrient values to zero", () => {
+  assert.deepEqual(scaleNutritionForGrams({ calories: null, protein: 0, carbs: undefined, fats: "", fibre: 2, sugar: null }, 50), {
+    calories: null,
+    protein: 0,
+    carbs: null,
+    fats: null,
+    fibre: 1,
+    sugar: null,
+    sodium: null,
+    saturatedFat: null,
+    addedSugar: null,
+  });
+});
+
 function mockFoodDataCentral(t, records = [detail(101, "Idli, steamed", [{ portionDescription: "1 piece", gramWeight: 40, amount: 1, measureUnit: { name: "piece" } }])]) {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, options = {}) => {

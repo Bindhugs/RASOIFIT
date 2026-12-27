@@ -13,7 +13,7 @@ test("family details survive saving, loading and editing", async () => {
   try {
     await import("../database/schema.js");
     const { saveProfile, getProfile } = await import("../controllers/profileController.js");
-    const { listFamily, getRecommendations, getPlannerPreferences } = await import("../controllers/appController.js");
+    const { listFamily, saveFamily, getRecommendations, getPlannerPreferences } = await import("../controllers/appController.js");
     const id = Number(db.prepare("INSERT INTO users (email,password_hash) VALUES (?,?)").run("family@example.com", "fixture").lastInsertRowid);
     const response = () => ({
       statusCode: 200,
@@ -34,6 +34,11 @@ test("family details survive saving, loading and editing", async () => {
     const saved = response();
     saveProfile(req, saved);
     assert.equal(saved.body.success, true);
+    for (const member of body.familyMembers) {
+      const memberSaved = response();
+      saveFamily({ user: req.user, body: member }, memberSaved);
+      assert.equal(memberSaved.statusCode, 201);
+    }
     const loaded = response();
     listFamily(req, loaded);
     assert.deepEqual(loaded.body.members[0].allergies, ["peanut"]);
@@ -68,7 +73,9 @@ test("family details survive saving, loading and editing", async () => {
     db.prepare("UPDATE user_profiles SET cooking_facilities=? WHERE user_id=?").run(JSON.stringify(["Microwave only"]), id);
     const limitedKitchenResponse = response();
     getRecommendations({ ...req, body: { mealType: "lunch", budget: 300, availableIngredients: ["oats", "tomato", "spinach", "milk", "banana", "egg", "paneer", "chicken", "rice", "dal", "potato", "onion", "besan flour", "wheat flour", "oil", "salt", "water", "cumin", "turmeric", "chili powder", "green chili", "coriander leaves", "yogurt", "poha", "peanut", "mustard seeds", "curry leaves", "lemon", "garlic"] } }, limitedKitchenResponse);
-    assert.equal(limitedKitchenResponse.body.meals.length, 0);
+    assert.ok(limitedKitchenResponse.body.meals.length > 0);
+    assert.ok(limitedKitchenResponse.body.meals.every(meal => ["no-cook", "microwave", "kettle"].includes(meal.preparationMode)));
+    assert.equal(limitedKitchenResponse.body.diagnostics.rejected.cookingFacilities, limitedKitchenResponse.body.diagnostics.afterInventory - limitedKitchenResponse.body.diagnostics.afterFacilities);
     db.prepare("UPDATE user_profiles SET cooking_facilities=? WHERE user_id=?").run(JSON.stringify(["Stove"]), id);
     body.familyMembers[0].id = loaded.body.members[0].id;
     body.familyMembers[0].name = "Updated";
@@ -76,7 +83,7 @@ test("family details survive saving, loading and editing", async () => {
     body.familyMembers[0].healthConditions = ["Celiac disease"];
     body.familyMembers[1].id = loaded.body.members[1].id;
     const updated = response();
-    saveProfile(req, updated);
+    saveFamily({ user: req.user, body: body.familyMembers[0] }, updated);
     assert.equal(updated.body.success, true);
     const reloaded = response();
     listFamily(req, reloaded);
@@ -85,6 +92,11 @@ test("family details survive saving, loading and editing", async () => {
     assert.equal(reloaded.body.members[0].dietary_type, "Vegan");
     assert.equal(reloaded.body.members[0].health_goal, "Maintain energy");
     assert.deepEqual(reloaded.body.members[0].health_conditions, ["Celiac disease"]);
+    const switchedSingle = response();
+    saveProfile({ user: req.user, body: { ...body, livingMode: "Single mode" } }, switchedSingle);
+    const afterModeChange = response();
+    listFamily(req, afterModeChange);
+    assert.equal(afterModeChange.body.members.length, 2, "Profile mode changes must not remove records managed in Family");
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });

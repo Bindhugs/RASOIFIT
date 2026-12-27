@@ -91,6 +91,9 @@ db.exec(`
     plan_date TEXT,
     budget REAL,
     ingredients TEXT DEFAULT '[]',
+    ingredient_quantities TEXT NOT NULL DEFAULT '{}',
+    serving_count INTEGER NOT NULL DEFAULT 1,
+    assigned_family_member_ids TEXT NOT NULL DEFAULT '[]',
     nutrition TEXT DEFAULT '{}',
     estimated_cost REAL,
     prep_time INTEGER,
@@ -113,7 +116,13 @@ db.exec(`
     fats REAL,
     sugar REAL,
     fibre REAL,
+    nutrition_status TEXT NOT NULL DEFAULT 'unknown',
     nutrition_details TEXT NOT NULL DEFAULT '[]',
+    planned_meal_id INTEGER,
+    family_member_id INTEGER,
+    consumed_ingredients TEXT NOT NULL DEFAULT '[]',
+    ingredient_quantities TEXT NOT NULL DEFAULT '{}',
+    estimated_cost REAL,
     eaten_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
@@ -133,6 +142,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
     request_key TEXT NOT NULL,
+    request_hash TEXT,
     plan_group_id TEXT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(user_id, request_key),
@@ -204,21 +214,63 @@ if (!mealPlanColumns.some(column => column.name === "family_member_id")) {
 if (!mealPlanColumns.some(column => column.name === "target_scope")) {
   db.exec("ALTER TABLE meal_plans ADD COLUMN target_scope TEXT NOT NULL DEFAULT 'owner'");
 }
+if (!mealPlanColumns.some(column => column.name === "description")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN description TEXT NOT NULL DEFAULT ''");
+}
+if (!mealPlanColumns.some(column => column.name === "instructions")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN instructions TEXT NOT NULL DEFAULT '[]'");
+}
+if (!mealPlanColumns.some(column => column.name === "unavailable_reason")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN unavailable_reason TEXT NOT NULL DEFAULT ''");
+}
+if (!mealPlanColumns.some(column => column.name === "ingredient_quantities")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN ingredient_quantities TEXT NOT NULL DEFAULT '{}'");
+}
+if (!mealPlanColumns.some(column => column.name === "serving_count")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN serving_count INTEGER NOT NULL DEFAULT 1");
+}
+if (!mealPlanColumns.some(column => column.name === "assigned_family_member_ids")) {
+  db.exec("ALTER TABLE meal_plans ADD COLUMN assigned_family_member_ids TEXT NOT NULL DEFAULT '[]'");
+}
 db.exec("CREATE INDEX IF NOT EXISTS idx_meal_plans_user_group_date ON meal_plans(user_id, plan_group_id, plan_date)");
 db.exec("CREATE INDEX IF NOT EXISTS idx_meal_plan_days_user_group_date ON meal_plan_days(user_id, plan_group_id, plan_date)");
 
 const plannerPreferenceColumns = db.prepare("PRAGMA table_info(planner_preferences)").all();
+const mealPlanRequestColumns = db.prepare("PRAGMA table_info(meal_plan_requests)").all();
+if (!mealPlanRequestColumns.some(column => column.name === "request_hash")) {
+  db.exec("ALTER TABLE meal_plan_requests ADD COLUMN request_hash TEXT");
+}
 if (!plannerPreferenceColumns.some(column => column.name === "dietary_type")) {
   db.exec("ALTER TABLE planner_preferences ADD COLUMN dietary_type TEXT NOT NULL DEFAULT ''");
 }
 
 const mealHistoryColumns = db.prepare("PRAGMA table_info(meal_history)").all();
+if (!mealHistoryColumns.some(column => column.name === "nutrition_status")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN nutrition_status TEXT NOT NULL DEFAULT 'unknown'");
+}
 if (!mealHistoryColumns.some(column => column.name === "sugar")) {
   db.exec("ALTER TABLE meal_history ADD COLUMN sugar REAL");
 }
 if (!mealHistoryColumns.some(column => column.name === "nutrition_details")) {
   db.exec("ALTER TABLE meal_history ADD COLUMN nutrition_details TEXT NOT NULL DEFAULT '[]'");
 }
+if (!mealHistoryColumns.some(column => column.name === "planned_meal_id")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN planned_meal_id INTEGER");
+}
+if (!mealHistoryColumns.some(column => column.name === "family_member_id")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN family_member_id INTEGER");
+}
+if (!mealHistoryColumns.some(column => column.name === "consumed_ingredients")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN consumed_ingredients TEXT NOT NULL DEFAULT '[]'");
+}
+if (!mealHistoryColumns.some(column => column.name === "ingredient_quantities")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN ingredient_quantities TEXT NOT NULL DEFAULT '{}'");
+}
+if (!mealHistoryColumns.some(column => column.name === "estimated_cost")) {
+  db.exec("ALTER TABLE meal_history ADD COLUMN estimated_cost REAL");
+}
+db.exec("DROP INDEX IF EXISTS idx_meal_history_planned_meal");
+db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_meal_history_planned_assignment ON meal_history(planned_meal_id, IFNULL(family_member_id, 0)) WHERE planned_meal_id IS NOT NULL");
 
 db.prepare(`
   UPDATE user_profiles

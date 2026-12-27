@@ -99,7 +99,6 @@ export function saveProfile(req, res) {
       healthConditions = [],
       allergies = [],
       preferences,
-      familyMembers,
       cookingFacilities = [],
     } = req.body;
 
@@ -145,61 +144,6 @@ export function saveProfile(req, res) {
         success: false,
         message: "Invalid profile details.",
       });
-    }
-
-    if (familyMembers !== undefined && !Array.isArray(familyMembers)) {
-      return res.status(400).json({ success: false, message: "Family members must be provided as a list." });
-    }
-
-    if (savedLivingMode === "Family mode") {
-      if (!Array.isArray(familyMembers) || familyMembers.length < 1 || familyMembers.length > 20) {
-        return res.status(400).json({
-          success: false,
-          message: "Family mode requires between 1 and 20 family members.",
-        });
-      }
-
-      const familyMemberIds = new Set();
-      const validFamilyMembers = familyMembers.every(member => {
-        if (
-          !member ||
-          typeof member.name !== "string" ||
-          !member.name.trim() ||
-          member.name.trim().length > 120 ||
-          !Number.isInteger(member.age) ||
-          member.age < 1 ||
-          member.age > 120 ||
-          typeof member.dietaryType !== "string" ||
-          !member.dietaryType.trim() ||
-          member.dietaryType.trim().length > 100 ||
-          !Array.isArray(member.allergies) ||
-          !Array.isArray(member.restrictions) ||
-          (member.healthGoal !== undefined && (typeof member.healthGoal !== "string" || member.healthGoal.length > 150)) ||
-          (member.healthConditions !== undefined && (!Array.isArray(member.healthConditions) || !member.healthConditions.every(item => typeof item === "string" && item.trim() && item.length <= 120))) ||
-          !member.allergies.every(item => typeof item === "string" && item.trim()) ||
-          !member.restrictions.every(item => typeof item === "string" && item.trim()) ||
-          (member.id !== undefined && member.id !== null && (!Number.isInteger(member.id) || member.id < 1)) ||
-          (member.id !== undefined && member.id !== null && familyMemberIds.has(member.id))
-        ) {
-          return false;
-        }
-        if (member.id !== undefined && member.id !== null) familyMemberIds.add(member.id);
-        return true;
-      });
-
-      if (!validFamilyMembers) {
-        return res.status(400).json({
-          success: false,
-          message: "Each family member needs a valid name, age, dietary preference, allergies and restrictions.",
-        });
-      }
-
-      const ownedFamilyMembers = new Set(
-        db.prepare("SELECT id FROM family_members WHERE user_id = ?").all(req.user.id).map(member => member.id),
-      );
-      if ([...familyMemberIds].some(id => !ownedFamilyMembers.has(id))) {
-        return res.status(400).json({ success: false, message: "A family member does not belong to this account." });
-      }
     }
 
     const saveTransaction = db.transaction(() => {
@@ -261,42 +205,6 @@ export function saveProfile(req, res) {
         }
       }
 
-      if (savedLivingMode === "Family mode") {
-        const existingMembers = db.prepare("SELECT id FROM family_members WHERE user_id = ?").all(req.user.id);
-        const incomingIds = new Set(familyMembers.filter(member => member.id != null).map(member => member.id));
-        const removeMember = db.prepare("DELETE FROM family_members WHERE id = ? AND user_id = ?");
-        for (const member of existingMembers) {
-          if (!incomingIds.has(member.id)) removeMember.run(member.id, req.user.id);
-        }
-
-        const updateMember = db.prepare(`
-          UPDATE family_members
-          SET name = ?, age = ?, dietary_type = ?, allergies = ?, restrictions = ?, health_goal = ?, health_conditions = ?
-          WHERE id = ? AND user_id = ?
-        `);
-        const insertMember = db.prepare(`
-          INSERT INTO family_members (user_id, name, age, dietary_type, allergies, restrictions, health_goal, health_conditions)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const member of familyMembers) {
-          const values = [
-            member.name.trim(),
-            member.age,
-            member.dietaryType.trim(),
-            JSON.stringify(member.allergies.map(item => item.trim())),
-            JSON.stringify(member.restrictions.map(item => item.trim())),
-            typeof member.healthGoal === "string" ? member.healthGoal.trim() : "",
-            JSON.stringify([...new Set((member.healthConditions || []).map(item => item.trim()))]),
-          ];
-          if (member.id != null) {
-            updateMember.run(...values, member.id, req.user.id);
-          } else {
-            insertMember.run(req.user.id, ...values);
-          }
-        }
-      } else {
-        db.prepare("DELETE FROM family_members WHERE user_id = ?").run(req.user.id);
-      }
     });
 
     saveTransaction();

@@ -10,6 +10,11 @@ const projectRoot = path.resolve(currentDirectory, "..", "..");
 const temporaryDirectory = realpathSync.native(tmpdir());
 const testNames = [
   "food-domain-test.js",
+  "assistant-greeting.test.js",
+  "assistant-conversation.test.js",
+  "dashboard-nutrition.test.js",
+  "dashboard-family-profile-ui.test.js",
+  "healthy-food-swaps.test.js",
   "password-reset-security-test.js",
   "auth-smoke-test.js",
   "profile-smoke-test.js",
@@ -24,6 +29,10 @@ const testNames = [
   "meal-text-analysis.test.js",
   "image-preprocessing.test.js",
   "meal-plan-calendar.test.js",
+  "meal-plan-consumption.test.js",
+  "planner-nutrition.test.js",
+  "meal-history-diary.test.js",
+  "planner-nutrition-recovery.test.js",
 ];
 
 let createdDirectory;

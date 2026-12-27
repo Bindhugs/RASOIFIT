@@ -2,7 +2,7 @@ import "./test-env-guard.js";
 import { randomUUID } from "node:crypto";
 import db from "../database/db.js";
 import "../database/schema.js";
-import { normalizeIngredient, recommendMeals } from "../algorithms/recommendation.js";
+import { normalizeIngredient, recommendMeals, diagnoseMealRecommendations, explainUnavailableMeal, calculateRecipePrice, ingredientPriceCatalog } from "../algorithms/recommendation.js";
 import { hashPassword, verifyPassword } from "../services/authService.js";
 import {
   createPasswordResetToken,
@@ -137,16 +137,65 @@ async function runTests() {
       availableIngredients: ["banana"],
       dietaryType: "Vegetarian",
     });
+    const bananaOat = bananaOnly.find(meal => meal.name === "Banana Oat Porridge");
     if (
-      bananaOnly.length !== 1 ||
-      bananaOnly[0].name !== "Banana Oat Porridge" ||
-      bananaOnly[0].missingIngredients.join(",") !== "oats,milk"
+      !bananaOat ||
+      bananaOat.missingIngredients.join(",") !== "oats,milk" ||
+      bananaOnly[0]?.name !== "Yoghurt and Banana"
     ) {
-      throw new Error("Unrelated meals or an inaccurate missing-ingredient list were returned.");
+      throw new Error("Inventory did not prioritize the best partial match or report accurate missing ingredients.");
     }
-    if (recommendMeals({ mealType: "breakfast", availableIngredients: ["quinoa"] }).length) {
-      throw new Error("Recommendations included meals with no matching available ingredients.");
+    const prioritizationOptions = { mealType: "breakfast", budget: 100, dietaryType: "Vegetarian" };
+    const withInventory = recommendMeals({ ...prioritizationOptions, availableIngredients: ["oats", "tomato", "spinach"] });
+    const withoutInventory = recommendMeals({ ...prioritizationOptions, availableIngredients: [] });
+    if (!withInventory.length || withInventory[0].name !== "Masala Oats" || withInventory[0].score <= withoutInventory.find(meal => meal.name === "Masala Oats").score) {
+      throw new Error("Available ingredients were not prioritized while keeping other suitable recipes eligible.");
     }
+    if (recommendMeals({ ...prioritizationOptions, availableIngredients: ["oats"], availableIngredientsOnly: true }).some(meal => meal.name === "Masala Oats")) {
+      throw new Error("Strict use-only-available mode included a recipe with missing ingredients.");
+    }
+    if (!recommendMeals({ ...prioritizationOptions, availableIngredients: ["oats", "tomato", "spinach"], availableIngredientsOnly: true }).some(meal => meal.name === "Masala Oats")) {
+      throw new Error("Strict use-only-available mode excluded a fully stocked recipe.");
+    }
+    const budgetDiagnostics = diagnoseMealRecommendations({ mealType: "dinner", budget: 1, dietaryType: "Vegetarian" });
+    const facilityDiagnostics = diagnoseMealRecommendations({ mealType: "breakfast", budget: 100, dietaryType: "Vegetarian" }, () => false);
+    if (budgetDiagnostics.initial < 1 || budgetDiagnostics.afterBudget !== 0 || budgetDiagnostics.rejected.budget !== budgetDiagnostics.initial || !/budget/i.test(explainUnavailableMeal(budgetDiagnostics))) {
+      throw new Error("Recommendation diagnostics did not identify budget rejections and report the real constraint.");
+    }
+    if (facilityDiagnostics.afterInventory < 1 || facilityDiagnostics.afterFacilities !== 0 || facilityDiagnostics.rejected.cookingFacilities !== facilityDiagnostics.afterInventory) {
+      throw new Error("Recommendation diagnostics did not isolate cooking facility rejections.");
+    }
+
+    const fullBreakfastCatalogue = recommendMeals({ mealType: "breakfast", availableIngredients: [], dietaryType: "No specific preference", budget: 1000 });
+    const breakfastNames = new Set(fullBreakfastCatalogue.map(meal => meal.name));
+    for (const name of ["Steamed Idli with Sambar", "Rava Idli", "Rava Dosa", "Plain Dosa", "Masala Dosa", "Ragi Dosa", "Pesarattu", "Ven Pongal", "Vegetable Uttapam", "Puttu with Banana", "Appam with Coconut Milk", "Vegetable Upma", "Vegetable Sandwich", "Paneer Sandwich", "Ragi Porridge", "Vegetable Omelette"]) {
+      if (!breakfastNames.has(name)) throw new Error(`Expanded planner catalogue is missing ${name}.`);
+    }
+    if (fullBreakfastCatalogue.length < 15) throw new Error("Breakfast catalogue does not provide enough rotation variety.");
+    const lunchNames = new Set(recommendMeals({ mealType: "lunch", availableIngredients: [], dietaryType: "No specific preference", budget: 1000 }).map(meal => meal.name));
+    const snackNames = new Set(recommendMeals({ mealType: "snacks", availableIngredients: [], dietaryType: "No specific preference", budget: 1000 }).map(meal => meal.name));
+    const dinnerNames = new Set(recommendMeals({ mealType: "dinner", availableIngredients: [], dietaryType: "No specific preference", budget: 1000 }).map(meal => meal.name));
+    for (const name of ["Rice and Sambar", "Curd Rice", "Lemon Rice", "Vegetable Pulao", "Rajma Rice", "Chapati with Vegetable Curry", "Paneer Rice Bowl", "Chicken Rice Bowl"]) {
+      if (!lunchNames.has(name)) throw new Error(`Expanded lunch catalogue is missing ${name}.`);
+    }
+    for (const name of ["Roasted Channa", "Sprouts Chaat", "Chickpea Sundal", "Corn Chaat", "Peanut Chaat", "Fruit Bowl", "Boiled Eggs", "Yoghurt and Banana"]) {
+      if (!snackNames.has(name)) throw new Error(`Expanded snack catalogue is missing ${name}.`);
+    }
+    for (const name of ["Chapati and Paneer Curry", "Chapati and Dal", "Millet Roti with Vegetable Curry", "Egg Curry with Rice", "Fish Curry with Rice", "Vegetable Khichdi", "Chole Rice", "Ready-to-eat Chickpea Salad", "Paneer Cucumber Bowl"]) {
+      if (!dinnerNames.has(name)) throw new Error(`Expanded dinner catalogue is missing ${name}.`);
+    }
+    const vegetarianCatalogue = recommendMeals({ mealType: "dinner", availableIngredients: [], dietaryType: "Vegetarian", budget: 1000 });
+    if (vegetarianCatalogue.some(meal => meal.ingredients.some(ingredient => ["chicken", "fish", "egg"].includes(ingredient)))) {
+      throw new Error("A vegetarian recommendation included an animal ingredient.");
+    }
+    const peanutSafeSnacks = recommendMeals({ mealType: "snacks", availableIngredients: [], dietaryType: "No specific preference", allergies: ["peanut"], budget: 1000 });
+    if (peanutSafeSnacks.some(meal => meal.ingredients.includes("peanut"))) throw new Error("A peanut allergy was not strictly excluded from planner recommendations.");
+    const glutenSafeBreakfast = recommendMeals({ mealType: "breakfast", availableIngredients: [], dietaryType: "No specific preference", allergies: ["gluten"], budget: 1000 });
+    if (glutenSafeBreakfast.some(meal => meal.ingredients.some(ingredient => ["wheat flour", "rava", "bread"].includes(ingredient)))) {
+      throw new Error("A gluten allergy was not strictly excluded from wheat-based or unverifiable compound recipes.");
+    }
+    const price = calculateRecipePrice({ ingredientQuantities: { rice: 100, oil: 10 }, servings: 2 });
+    if (price !== 4.3 || !Number.isFinite(ingredientPriceCatalog.rice)) throw new Error("Per-serving meal pricing did not use ingredient gram weights and the price catalogue.");
 
     const recipeCases = [
       { mealType: "breakfast", availableIngredients: ["potatoes", "onions"], recipeName: "Aloo Pyaaz Paratha" },
@@ -271,6 +320,9 @@ async function runTests() {
       || translate("Food planner", "te") === "Food planner"
       || translate("Nutrition analysis", "te") === "Nutrition analysis"
       || translate("Change nickname", "te") === "Change nickname"
+      || translate("Nutrition unavailable", "kn") === "Nutrition unavailable"
+      || translate("Partial estimate", "ta") === "Partial estimate"
+      || translate("earlier consumption records", "hi") === "earlier consumption records"
     ) {
       throw new Error("A regional language is missing translations for key application UI.");
     }

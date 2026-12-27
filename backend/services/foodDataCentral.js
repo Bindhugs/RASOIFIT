@@ -5,6 +5,9 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 250;
 const searchCache = new Map();
 const detailCache = new Map();
+const recipeNutritionCache = new Map();
+const inFlightSearches = new Map();
+const inFlightDetails = new Map();
 
 const NUTRIENTS = {
   calories: { ids: new Set(["1008", "1062", "2047", "2048"]), numbers: new Set(["208", "268", "957", "958"]), unit: "kcal" },
@@ -87,6 +90,8 @@ export async function searchFoodDataCentral(query) {
   const cacheKey = normalized.toLocaleLowerCase();
   const cached = cacheGet(searchCache, cacheKey);
   if (cached) return cached;
+  if (inFlightSearches.has(`search:${cacheKey}`)) return inFlightSearches.get(`search:${cacheKey}`);
+  const pending = (async () => {
   const result = await request("/foods/search", {
     method: "POST",
     operation: "search",
@@ -99,6 +104,80 @@ export async function searchFoodDataCentral(query) {
   const foods = (Array.isArray(result.foods) ? result.foods : []).filter(item => Number.isInteger(item.fdcId) && typeof item.description === "string")
     .map(item => ({ fdcId: item.fdcId, description: item.description, dataType: item.dataType || "FoodData Central", source: "USDA FoodData Central" }));
   return cacheSet(searchCache, cacheKey, foods);
+  })();
+  inFlightSearches.set(`search:${cacheKey}`, pending);
+  try { return await pending; }
+  finally { inFlightSearches.delete(`search:${cacheKey}`); }
+}
+
+function normalizedFoodName(value) {
+  return String(value || "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+}
+
+function confidentIngredientMatch(query, foods) {
+  const wanted = normalizedFoodName(query);
+  if (!wanted) return null;
+  const exact = foods.filter(food => normalizedFoodName(food.description) === wanted);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  // USDA descriptions often append preparation details after a comma. Accept
+  // that form only when the leading food name is an exact, unique match.
+  const leading = foods.filter(food => normalizedFoodName(food.description.split(",")[0]) === wanted);
+  return leading.length === 1 ? leading[0] : null;
+}
+
+const RECIPE_NUTRIENTS = ["calories", "protein", "carbs", "fats", "fibre", "sugar"];
+
+export async function estimatePlannerRecipeNutrition(ingredientQuantities) {
+  if (!ingredientQuantities || typeof ingredientQuantities !== "object" || Array.isArray(ingredientQuantities)) {
+    return { nutrition: Object.fromEntries(RECIPE_NUTRIENTS.map(key => [key, null])), nutritionStatus: "unavailable", nutritionSource: null, unmatchedIngredients: [] };
+  }
+  const entries = Object.entries(ingredientQuantities).filter(([name, grams]) => typeof name === "string" && name.trim() && Number.isFinite(Number(grams)) && Number(grams) > 0);
+  const cacheKey = JSON.stringify(entries.map(([name, grams]) => [normalizedFoodName(name), Number(grams)]).sort(([a], [b]) => a.localeCompare(b)));
+  const cached = cacheGet(recipeNutritionCache, cacheKey);
+  if (cached) return cached;
+  if (!entries.length) return { nutrition: Object.fromEntries(RECIPE_NUTRIENTS.map(key => [key, null])), nutritionStatus: "unavailable", nutritionSource: null, unmatchedIngredients: [] };
+
+  const settled = await Promise.allSettled(entries.map(async ([ingredient, grams]) => {
+    try {
+      const matches = await searchFoodDataCentral(ingredient);
+      const selected = confidentIngredientMatch(ingredient, matches);
+      if (!selected) return { ingredient, record: null, nutrition: null };
+      const detail = await getFoodDataCentralDetails(selected.fdcId);
+      const amount = Number(grams);
+      const nutrition = Object.fromEntries(RECIPE_NUTRIENTS.map(key => {
+        const per100g = detail.nutritionPer100g?.[key];
+        return [key, Number.isFinite(per100g) ? per100g * amount / 100 : null];
+      }));
+      return { ingredient, record: { fdcId: detail.fdcId, foodName: detail.description, dataType: detail.dataType, sourceUrl: detail.sourceUrl, grams: amount, nutrition }, nutrition };
+      } catch (error) {
+        if (error instanceof NutritionDataError) throw error;
+        throw new NutritionDataError("The USDA nutrition lookup could not be completed. Please retry.", 503);
+      }
+  }));
+  const analyzed = settled.map((result, index) => result.status === "fulfilled"
+    ? result.value
+    : { ingredient: entries[index][0], record: null, nutrition: null, lookupError: result.reason });
+  const unmatchedIngredients = analyzed.filter(item => !item.record).map(item => item.ingredient);
+  const nutrition = Object.fromEntries(RECIPE_NUTRIENTS.map(key => {
+    const values = analyzed.map(item => item.nutrition?.[key]);
+    const knownValues = values.filter(value => typeof value === "number" && Number.isFinite(value));
+    return [key, knownValues.length ? round(knownValues.reduce((sum, value) => sum + value, 0)) : null];
+  }));
+  const anyKnown = Object.values(nutrition).some(value => value !== null);
+  const allComplete = unmatchedIngredients.length === 0 && RECIPE_NUTRIENTS.every(key => analyzed.every(item => typeof item.nutrition?.[key] === "number" && Number.isFinite(item.nutrition[key])));
+  const unavailableNutrients = RECIPE_NUTRIENTS.filter(key => analyzed.some(item => typeof item.nutrition?.[key] !== "number" || !Number.isFinite(item.nutrition[key])));
+  const lookupErrors = analyzed.filter(item => item.lookupError).map(item => ({ ingredient: item.ingredient, message: item.lookupError.message }));
+  const result = {
+    nutrition,
+    nutritionStatus: allComplete ? "verified" : anyKnown ? "incomplete" : "unavailable",
+    nutritionSource: analyzed.some(item => item.record) ? "USDA FoodData Central; ingredient quantities scaled from verified records." : null,
+    nutritionRecords: analyzed.filter(item => item.record).map(item => item.record),
+    unmatchedIngredients,
+    unavailableNutrients,
+    ...(lookupErrors.length ? { lookupErrors, nutritionMessage: lookupErrors[0].message } : {}),
+  };
+  return cacheSet(recipeNutritionCache, cacheKey, result);
 }
 
 function amountForFoodNutrient(foodNutrient, nutrientDefinition) {
@@ -106,7 +185,9 @@ function amountForFoodNutrient(foodNutrient, nutrientDefinition) {
   const id = String(nutrient.id ?? foodNutrient.nutrientId ?? "");
   const number = String(nutrient.number ?? foodNutrient.nutrientNumber ?? "");
   if (!nutrientDefinition.ids.has(id) && !nutrientDefinition.numbers.has(number)) return null;
-  const raw = Number(foodNutrient.amount ?? foodNutrient.value);
+  const rawValue = foodNutrient.amount ?? foodNutrient.value;
+  if (rawValue === null || rawValue === undefined || rawValue === "") return null;
+  const raw = Number(rawValue);
   if (!Number.isFinite(raw) || raw < 0) return null;
   const unit = String(nutrient.unitName ?? foodNutrient.unitName ?? "").toLowerCase();
   if (nutrientDefinition.unit === "kcal" && (id === "1062" || unit === "kj")) return raw / 4.184;
@@ -126,6 +207,8 @@ export async function getFoodDataCentralDetails(fdcId) {
   if (!Number.isInteger(id) || id <= 0) throw new NutritionDataError("Choose a valid food record from the search results.", 400);
   const cached = cacheGet(detailCache, String(id));
   if (cached) return cached;
+  if (inFlightDetails.has(String(id))) return inFlightDetails.get(String(id));
+  const pending = (async () => {
   const detail = await request(`/food/${id}`, { operation: "food_details" });
   if (!detail || detail.fdcId !== id || typeof detail.description !== "string") {
     throw new NutritionDataError("The selected food record is no longer available. Search again.", 404);
@@ -148,6 +231,10 @@ export async function getFoodDataCentralDetails(fdcId) {
     nutritionPer100g: foodNutrientsPer100g(detail),
     portions,
   });
+  })();
+  inFlightDetails.set(String(id), pending);
+  try { return await pending; }
+  finally { inFlightDetails.delete(String(id)); }
 }
 
 function round(value) {
@@ -203,4 +290,7 @@ export async function analyzeFoodDataCentralMeal(items) {
 export function clearFoodDataCentralCache() {
   searchCache.clear();
   detailCache.clear();
+  recipeNutritionCache.clear();
+  inFlightSearches.clear();
+  inFlightDetails.clear();
 }

@@ -5,8 +5,8 @@ import ProgressBar from "./ProgressBar";
 import useProgress from "../hooks/useProgress";
 import { lookupConfirmedFoods } from "../services/manualFoodEntries";
 import { scaleNutritionForGrams } from "../services/nutritionMath";
-import { findPhotoNutritionConcerns, findUnambiguousFoodRecord, getPhotoFoodSwaps } from "../services/photoNutrition";
-import { getLocalizedFoodSwap } from "../services/foodSwaps";
+import { findUnambiguousFoodRecord } from "../services/photoNutrition";
+import { friendlyNutritionMessage } from "../services/nutritionMessages";
 
 const DISPLAY_NUTRIENTS = [
   ["calories", "kcal"], ["protein", "g"], ["carbs", "g"],
@@ -56,7 +56,7 @@ function PhotoFoodCard({ match, rowId, onItemChange }) {
           setUnit(`p-${firstPortion.index}`);
         }
       })
-      .catch(requestError => { if (active) setError(requestError.message); })
+      .catch(requestError => { if (active) setError(friendlyNutritionMessage(requestError)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; controller.abort(); };
   }, [onItemChange, rowId, selectedId]);
@@ -91,30 +91,30 @@ function PhotoFoodCard({ match, rowId, onItemChange }) {
     <article className="photo-food-card">
       <div className="photo-food-card__heading">
         <div><span className="eyebrow">{t("Confirmed food")}</span><h4>{match.name}</h4></div>
-        {automaticFoodId && <span className="photo-match-status">{t("Unambiguous USDA match")}</span>}
+        {automaticFoodId && <span className="photo-match-status">{t("Verified food match")}</span>}
       </div>
-      {match.loading ? <p className="dataset-note" role="status">{t("Searching USDA FoodData Central…")}</p> : match.foods.length ? <>
+      {match.loading ? <p className="dataset-note" role="status">{t("Looking up verified food information…")}</p> : match.foods.length ? <>
         <label className="photo-food-select">
-          <span>{t("USDA FoodData Central record")}</span>
+          <span>{t("Verified food information")}</span>
           <select value={selectedId} onChange={event => { setSelectedId(event.target.value); setFood(null); setQuantity(""); setUnit("g"); setError(""); setLoading(Boolean(event.target.value)); }}>
             <option value="">{t("Choose the matching food record")}</option>
-            {match.foods.map(candidate => <option key={candidate.fdcId} value={candidate.fdcId}>{candidate.description} · {candidate.dataType}</option>)}
+            {match.foods.map(candidate => <option key={candidate.fdcId} value={candidate.fdcId}>{candidate.description}</option>)}
           </select>
         </label>
-        {!selectedId && <p className="dataset-note">{t("Choose a matching record to view nutrition. No record is selected automatically because the USDA description is not an exact match.")}</p>}
-      </> : <p className="photo-food-unavailable">{t(match.error || "No suitable USDA record was found. Edit this food name and confirm it again to search another name.")}</p>}
+        {!selectedId && <p className="dataset-note">{t("Choose the closest matching food to view its nutrition. A choice is needed when the food description is not an exact match.")}</p>}
+      </> : <p className="photo-food-unavailable">{t(friendlyNutritionMessage(match.error || "No suitable food information was found. Edit this food name and confirm it again to search another name."))}</p>}
 
-      {loading && <p className="dataset-note" role="status">{t("Loading USDA nutrient values and verified portions…")}</p>}
+      {loading && <p className="dataset-note" role="status">{t("Loading verified nutrition and portion information…")}</p>}
       {error && <p className="field-error" role="alert">{t(error)}</p>}
       {food && !loading && <>
-        <p className="photo-food-source">{food.source} · {food.dataType} · {t("source nutrients per 100 g")}</p>
+        <p className="photo-food-source">{t("Verified nutrition values per 100 g")}</p>
         <div className="photo-food-portion-controls">
           <label>
             {t("Serving or amount")}
             {food.portions.length ? <select value={unit} onChange={event => { setUnit(event.target.value); setQuantity(event.target.value === "g" ? "" : "1"); }}>
               <option value="g">{t("Enter grams")}</option>
               {food.portions.map(candidate => <option key={candidate.index} value={`p-${candidate.index}`}>{candidate.description} ({candidate.grams} g)</option>)}
-            </select> : <span className="dataset-note">{t("No verified source portion is available. Enter grams.")}</span>}
+            </select> : <span className="dataset-note">{t("No verified serving size is available. Enter grams.")}</span>}
           </label>
           <label>
             {unit === "g" ? t("Grams") : t("Number of portions")}
@@ -126,19 +126,17 @@ function PhotoFoodCard({ match, rowId, onItemChange }) {
           <div className="photo-food-nutrients">
             {DISPLAY_NUTRIENTS.slice(1).map(([key, nutrientUnit]) => <div key={key}><span>{t(key)}</span><strong>{formatNutrient(nutrition[key], nutrientUnit, t)}</strong></div>)}
           </div>
-        </> : <p className="dataset-note">{t("Enter a source portion or gram amount to calculate values from this USDA record.")}</p>}
+        </> : <p className="dataset-note">{t("Enter a portion or gram amount to calculate these nutrition values.")}</p>}
       </>}
     </article>
   );
 }
 
 export default function PhotoNutritionResults({ foodNames = [], onMealSaved, onAnalysisChange }) {
-  const { language, t } = useTranslation();
+  const { t } = useTranslation();
   const { operation: progressOperation, begin: beginProgress, complete: completeProgress, fail: failProgress } = useProgress();
   const [resolved, setResolved] = useState({ key: "", matches: [] });
   const [computed, setComputed] = useState({});
-  const [profile, setProfile] = useState(null);
-  const [profileLoadState, setProfileLoadState] = useState("loading");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
   const names = useMemo(() => [...new Set(foodNames.map(name => name.trim()).filter(Boolean))].slice(0, 12), [foodNames]);
@@ -162,24 +160,12 @@ export default function PhotoNutritionResults({ foodNames = [], onMealSaved, onA
     return () => { active = false; controller.abort(); if (!finished) failProgress(progressId); };
   }, [beginProgress, completeProgress, failProgress, hasNames, key, names, t]);
 
-  useEffect(() => {
-    let active = true;
-    if (!hasNames) return () => { active = false; };
-    const controller = new AbortController();
-    api("/profile", { signal: controller.signal }).then(data => { if (active) { setProfile(data.profile || null); setProfileLoadState("loaded"); } }).catch(error => {
-      if (!active) return;
-      setProfile(null);
-      setProfileLoadState(error.status === 404 ? "loaded" : "unavailable");
-    });
-    return () => { active = false; controller.abort(); };
-  }, [hasNames, key]);
-
   const matches = resolved.key === key ? resolved.matches : names.map((name, index) => ({ name, rowId: `${key}-${index}-${normalize(name)}`, foods: [], loading: true, error: "" }));
   const items = useMemo(() => matches.map(match => computed[match.rowId]).filter(Boolean), [matches, computed]);
   const analysis = useMemo(() => items.length ? {
     items,
     nutrition: Object.fromEntries(TOTAL_NUTRIENTS.map(nutrient => [nutrient, nutrientTotal(items, nutrient)])),
-    source: "USDA FoodData Central; values scaled from selected records and user-selected source portions or grams.",
+    source: "Nutrition values use the selected food records and portions or gram amounts.",
   } : null, [items]);
 
   const handleItemChange = useCallback((rowId, item) => {
@@ -199,7 +185,6 @@ export default function PhotoNutritionResults({ foodNames = [], onMealSaved, onA
   const readyItems = items;
   const missingNames = matches.filter(match => !match.loading && !match.foods.length).map(match => match.name);
   const unresolvedNames = matches.filter(match => !computed[match.rowId]).map(match => match.name);
-  const concerns = readyItems.flatMap(item => findPhotoNutritionConcerns(item.nutrition).map(concern => ({ item, concern, swaps: profileLoadState === "loaded" ? getPhotoFoodSwaps(item.foodName, concern.key, profile) : [] })));
 
   async function saveMeal() {
     if (!readyItems.length || saving) return;
@@ -221,7 +206,7 @@ export default function PhotoNutritionResults({ foodNames = [], onMealSaved, onA
       setNotice({ type: "success", text: "Added to meal history." });
     } catch (error) {
       failProgress(progressId);
-      setNotice({ type: "error", text: error.message });
+      setNotice({ type: "error", text: friendlyNutritionMessage(error) });
     } finally {
       setSaving(false);
     }
@@ -230,30 +215,22 @@ export default function PhotoNutritionResults({ foodNames = [], onMealSaved, onA
   return (
     <div className="photo-nutrition-results" aria-live="polite">
       <ProgressBar operation={progressOperation} />
-      <div className="photo-results-heading"><div><p className="eyebrow">{t("USDA FoodData Central")}</p><h3>{t("Nutrition results")}</h3></div>
+      <div className="photo-results-heading"><div><p className="eyebrow">{t("Verified nutrition data")}</p><h3>{t("Nutrition results")}</h3></div>
         {readyItems.length > 0 && <button className="secondary" type="button" onClick={saveMeal} disabled={saving}>{saving ? t("Saving…") : t("Save meal")}</button>}
       </div>
-      {!names.length ? <div className="photo-results-empty"><p>{t("Upload a photo and confirm the food names to view USDA nutrition results here.")}</p><small>{t("Food weight is not estimated from an image. Select a verified USDA portion or enter grams.")}</small></div> : <>
-        <p className="photo-results-note">{t("Each confirmed food is searched independently. One unambiguous USDA record is selected automatically; multiple plausible records need your choice. Nutrition updates from the source portion or grams you select.")}</p>
+      {!names.length ? <div className="photo-results-empty"><p>{t("Upload a photo and confirm the food names to view nutrition information here.")}</p><small>{t("Food weight is not estimated from an image. Select a verified portion or enter grams.")}</small></div> : <>
+        <p className="photo-results-note">{t("Each confirmed food is checked separately. A clear match may be selected automatically; when several foods could match, choose the closest one. Nutrition updates from the portion or grams you select.")}</p>
         {matches.map(match => {
           const automaticRecordId = findUnambiguousFoodRecord(match.name, match.foods)?.fdcId || "manual-choice";
           return <PhotoFoodCard key={`${key}-${match.rowId}-${automaticRecordId}`} match={match} rowId={match.rowId} onItemChange={handleItemChange} />;
         })}
-        {missingNames.length > 0 && <p className="photo-food-unavailable" role="status">{t("No suitable USDA record was found for")}: {missingNames.join(", ")}. {t("Edit the names on the left and confirm again. Other matched foods can still be analyzed.")}</p>}
+        {missingNames.length > 0 && <p className="photo-food-unavailable" role="status">{t("No suitable food information was found for")}: {missingNames.join(", ")}. {t("Edit the names on the left and confirm again. Other matched foods can still be analyzed.")}</p>}
         {analysis && <section className="photo-total-card" aria-label={t("Combined nutrition") }>
-          <div className="photo-results-heading"><div><p className="eyebrow">{t("Selected USDA records")}</p><h4>{t("Combined nutrition")}</h4></div><span>{readyItems.length} {t("foods")}</span></div>
+          <div className="photo-results-heading"><div><p className="eyebrow">{t("Selected food information")}</p><h4>{t("Combined nutrition")}</h4></div><span>{readyItems.length} {t("foods")}</span></div>
           <div className="photo-total-calories"><span>{t("Calories")}</span><strong>{formatNutrient(analysis.nutrition.calories, "kcal", t)}</strong></div>
           <div className="photo-food-nutrients photo-food-nutrients--total">{DISPLAY_NUTRIENTS.slice(1).map(([nutrient, unit]) => <div key={nutrient}><span>{t(nutrient)}</span><strong>{formatNutrient(analysis.nutrition[nutrient], unit, t)}</strong></div>)}</div>
-          {unresolvedNames.length > 0 && <p className="dataset-note">{t("Totals include only foods with a selected USDA record and a valid portion. Not yet included")}: {unresolvedNames.join(", ")}.</p>}
+          {unresolvedNames.length > 0 && <p className="dataset-note">{t("Totals include foods with a selected match and a valid portion. Not yet included")}: {unresolvedNames.join(", ")}.</p>}
         </section>}
-        <section className="photo-swaps" aria-labelledby="photo-swaps-title">
-          <div className="photo-results-heading"><div><p className="eyebrow">{t("Healthy food swaps")}</p><h4 id="photo-swaps-title">{t("Nutrition notes and alternatives")}</h4></div></div>
-          {concerns.length ? concerns.map(({ item, concern, swaps }) => <article className="photo-concern-card" key={`${item.fdcId}-${concern.key}`}>
-            <p><strong>{t(concern.label)}</strong> · {t("selected portion")}: {concern.amount} {t(concern.unit)}. {t("This reaches the app's review threshold for this nutrient; it is not an overall health rating.")}</p>
-            {profileLoadState !== "loaded" ? <p className="dataset-note">{t("Saved dietary preferences and restrictions could not be checked, so no alternative is suggested.")}</p> : swaps.length ? swaps.map(swap => { const localized = getLocalizedFoodSwap(swap, language); return <div className="photo-concern-swap" key={swap.id}><span>{t("Try")}</span><strong>{localized.alternative}</strong><small>{localized.benefit} {localized.nutritionNote}</small></div>; }) : <p className="dataset-note">{t("The existing swap library has no clearly matching alternative for this food. Consider a lower amount or preparation and compare source records; no unrelated swap was suggested.")}</p>}
-          </article>) : readyItems.length ? <p className="photo-positive-note">{t("No available selected nutrient crossed the sodium, saturated fat or added sugar review thresholds. Missing USDA values remain unavailable; this is not an overall health rating.")}</p> : <p className="photo-positive-note">{t("Select a USDA record and portion to see nutrition notes. No concern is inferred from the food name alone.")}</p>}
-          <p className="dataset-note">{t("Swap suggestions use saved dietary preferences, allergies and health restrictions when available. Check ingredients and labels directly.")}</p>
-        </section>
       </>}
       {notice && <div className={`notice ${notice.type}`} role={notice.type === "error" ? "alert" : "status"}>{t(notice.text)}</div>}
     </div>

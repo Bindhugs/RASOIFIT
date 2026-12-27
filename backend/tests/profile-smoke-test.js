@@ -171,6 +171,15 @@ async function runTests() {
     const familySaveData = await familySaveResponse.json();
     if (!familySaveResponse.ok) throw new Error(familySaveData.message);
 
+    for (const member of familyProfile.familyMembers) {
+      const memberResponse = await fetch(`${apiBaseUrl}/app/family`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(member),
+      });
+      if (!memberResponse.ok) throw new Error("Family page endpoint could not save a member profile.");
+    }
+
     const familyResponse = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -248,16 +257,17 @@ async function runTests() {
       }),
     });
     const singleModeSaveData = await singleModeSaveResponse.json();
-    const clearedFamilyResponse = await fetch(`${apiBaseUrl}/app/family`, {
+    const retainedFamilyResponse = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     });
-    const clearedFamilyData = await clearedFamilyResponse.json();
+    const retainedFamilyData = await retainedFamilyResponse.json();
     if (
       !singleModeSaveResponse.ok ||
-      !clearedFamilyResponse.ok ||
-      clearedFamilyData.members.length !== 0
+      !retainedFamilyResponse.ok ||
+      retainedFamilyData.members.length !== 2 ||
+      retainedFamilyData.members[0].name !== "Asha Test"
     ) {
-      throw new Error(singleModeSaveData.message || "Switching to single mode did not clear stale family details.");
+      throw new Error(singleModeSaveData.message || "Changing Profile mode deleted family records.");
     }
 
     const familyAgainResponse = await fetch(`${apiBaseUrl}/profile`, {
@@ -268,13 +278,7 @@ async function runTests() {
       },
       body: JSON.stringify({
         ...familyProfile,
-        familyMembers: familyData.members.map(member => ({
-          name: member.name,
-          age: member.age,
-          dietaryType: member.dietary_type,
-          allergies: member.allergies,
-          restrictions: member.restrictions,
-        })),
+        familyMembers: undefined,
       }),
     });
     if (!familyAgainResponse.ok) {
@@ -285,56 +289,29 @@ async function runTests() {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json()).then(data => data.members);
 
-    const removeMemberResponse = await fetch(`${apiBaseUrl}/profile`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        ...familyProfile,
-        familyMembers: [{
-          id: familyAgainMembers[0].id,
-          name: familyAgainMembers[0].name,
-          age: familyAgainMembers[0].age,
-          dietaryType: familyAgainMembers[0].dietary_type,
-          allergies: familyAgainMembers[0].allergies,
-          restrictions: familyAgainMembers[0].restrictions,
-        }],
-      }),
+    const removeMemberResponse = await fetch(`${apiBaseUrl}/app/family/${familyAgainMembers[0].id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
     });
     const removedMemberList = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
     if (!removeMemberResponse.ok || removedMemberList.members.length !== 1) {
-      throw new Error("Removing a family member did not update saved details.");
+      throw new Error("Removing a family member in Family did not update saved details.");
     }
 
-    const restoreMembersResponse = await fetch(`${apiBaseUrl}/profile`, {
+    const restoreMembersResponse = await fetch(`${apiBaseUrl}/app/family`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
-        ...familyProfile,
-        familyMembers: [
-          {
-            id: familyAgainMembers[0].id,
-            name: familyAgainMembers[0].name,
-            age: familyAgainMembers[0].age,
-            dietaryType: familyAgainMembers[0].dietary_type,
-            allergies: familyAgainMembers[0].allergies,
-            restrictions: familyAgainMembers[0].restrictions,
-          },
-          {
-            name: familyData.members[1].name,
-            age: familyData.members[1].age,
-            dietaryType: familyData.members[1].dietary_type,
-            allergies: familyData.members[1].allergies,
-            restrictions: familyData.members[1].restrictions,
-          },
-        ],
+        name: familyData.members[1].name,
+        age: familyData.members[1].age,
+        dietaryType: familyData.members[1].dietary_type,
+        allergies: familyData.members[1].allergies,
+        restrictions: familyData.members[1].restrictions,
       }),
     });
     if (!restoreMembersResponse.ok) {
@@ -390,11 +367,12 @@ async function runTests() {
       },
       body: JSON.stringify({
         ...familyProfile,
+        dietaryType: "Vegan",
         familyMembers: [{ name: "Missing age", dietaryType: "Vegetarian", allergies: [], restrictions: [] }],
       }),
     });
-    if (invalidFamilyResponse.status !== 400) {
-      throw new Error("Invalid family detail validation test failed.");
+    if (!invalidFamilyResponse.ok) {
+      throw new Error("Profile continued to couple personal details with legacy family form fields.");
     }
 
     // Test 6: Family details remain available with a freshly issued login token
@@ -421,7 +399,7 @@ async function runTests() {
       profileAfterRelogin.profile.living_mode !== "Family mode" ||
       profileAfterRelogin.profile.dietary_type !== "Vegan"
     ) {
-      throw new Error("Saved family or dietary preference data was not available after relogin.");
+      throw new Error(`Saved family or dietary preference data was not available after relogin: ${JSON.stringify({ count: reloginFamilyData.members.length, secondName: reloginFamilyData.members[1]?.name, livingMode: profileAfterRelogin.profile.living_mode, dietaryType: profileAfterRelogin.profile.dietary_type })}.`);
     }
 
     const singleModeSave = await fetch(`${apiBaseUrl}/profile`, {
@@ -442,12 +420,12 @@ async function runTests() {
     const singleModeFamily = await fetch(`${apiBaseUrl}/app/family`, {
       headers: { Authorization: `Bearer ${token}` },
     }).then(response => response.json());
-    if (singleModeFamily.members.length !== 0) {
-      throw new Error("Switching to single mode did not remove stale family records.");
+    if (singleModeFamily.members.length !== 2) {
+      throw new Error("Switching to single mode should preserve household records for later use in Family.");
     }
 
     console.log("PASS: Family details remain separate after save and relogin");
-    console.log("PASS: Switching to single mode clears stale family records");
+    console.log("PASS: Switching to single mode preserves family records outside Profile");
     console.log("PASS: Global dietary preference saves without replacing profile or family data");
     console.log("\nAll profile tests passed!");
 

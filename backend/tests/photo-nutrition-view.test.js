@@ -33,7 +33,7 @@ test("photo swaps reuse the library and filter alternatives using saved profile 
   assert.equal(isFoodSwapEligible(foodSwaps.find(swap => swap.id === "mayo-dressing"), veganProfile), false);
 });
 
-test("photo workspace displays per-food results and keeps text analysis separate", async () => {
+test("photo workspace displays per-food results and omits food swaps from Nutrition", async () => {
   const photo = await readFile(new URL("../../src/components/PhotoNutritionResults.jsx", import.meta.url), "utf8");
   const app = await readFile(new URL("../../src/App.jsx", import.meta.url), "utf8");
   const css = await readFile(new URL("../../src/App.css", import.meta.url), "utf8");
@@ -41,8 +41,13 @@ test("photo workspace displays per-food results and keeps text analysis separate
   assert.match(photo, /\/app\/nutrition\/food\//);
   assert.match(photo, /scaleNutritionForGrams/);
   assert.match(photo, /Confirm|Combined nutrition/);
+  assert.doesNotMatch(photo, /photo-swaps|Healthy food swaps|nutrition notes and alternatives/i);
   assert.match(app, /<PhotoNutritionResults foodNames=\{confirmedFoodNames\}/);
   assert.match(app, /<NutritionAnalysisWorkspace onMealSaved=\{refreshHistory\} onAnalysisChange=\{setCalculatedMeal\} \/>/);
+  assert.match(app, /<div key=\{token\} hidden=\{route !== "nutrition"\}>[\s\S]*?<NutritionPage appErrors=\{appErrors\} active=\{route === "nutrition"\} \/>/);
+  assert.match(app, /if \(!active\) return undefined;/);
+  assert.doesNotMatch(app, /catch\(error\)\s*\{\s*if \(active\) setHistory\(\[\]\)/);
+  assert.match(app, /route === "swaps" && <HealthySwapsPage \/>/);
   assert.match(css, /grid-template-columns:\s*minmax\(0, 0\.95fr\) minmax\(0, 1\.05fr\)/);
   assert.match(css, /@media \(max-width: 720px\)[\s\S]*?\.image-analysis-layout\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\)/);
   assert.match(css, /\.photo-food-portion-controls\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\)/);

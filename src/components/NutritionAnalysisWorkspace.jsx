@@ -6,6 +6,7 @@ import useProgress from "../hooks/useProgress";
 import { lookupConfirmedFoods } from "../services/manualFoodEntries";
 import { addBlankMealEntry, isMealEntryReady, MAX_MEAL_ENTRIES, parseMealText, removeMealEntry, updateMealEntry } from "../services/mealTextParser";
 import { scaleNutritionForGrams } from "../services/nutritionMath";
+import { friendlyNutritionMessage } from "../services/nutritionMessages";
 
 const RESULT_NUTRIENTS = [
   ["calories", "kcal"],
@@ -72,7 +73,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
     const entries = parseMealText(mealText);
     setMealEntries(entries);
     setTextConfirmedEntries([]);
-    setEntryNotice(entries.length ? "Review each food and quantity. Household measures are not converted unless USDA provides a matching portion." : "Enter one or more foods and quantities to continue.");
+    setEntryNotice(entries.length ? "Review each food and quantity. Household measures are not converted unless verified food information provides a matching portion." : "Enter one or more foods and quantities to continue.");
     setResolvedDetectedMatches({ key: "", matches: [] });
   }
 
@@ -114,7 +115,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
       } else if (textEntry && textEntry.unit !== "g") {
         setQuantity("");
         setUnit("g");
-        setMessage({ type: "error", text: "This USDA record has no matching verified household portion. Enter grams or choose one of its listed portions." });
+        setMessage({ type: "error", text: "This food match has no verified household portion for that unit. Enter grams or choose one of its listed portions." });
       } else if (data.food.portions.length) {
         setQuantity("1");
         setUnit(`p-${data.food.portions[0].index}`);
@@ -125,7 +126,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
       completeProgress(progressId);
     } catch (error) {
       failProgress(progressId);
-      setSearchError(error.message);
+      setSearchError(friendlyNutritionMessage(error));
     } finally {
       setDetailsLoading(false);
     }
@@ -200,7 +201,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
     } catch (error) {
       failProgress(progressId);
       setAnalysis(null);
-      setMessage({ type: "error", text: error.message });
+      setMessage({ type: "error", text: friendlyNutritionMessage(error) });
     } finally {
       setAnalyzing(false);
     }
@@ -224,7 +225,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
       setMessage({ text: "Added to meal history." });
     } catch (error) {
       failProgress(progressId);
-      setMessage({ type: "error", text: error.message });
+      setMessage({ type: "error", text: friendlyNutritionMessage(error) });
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -256,25 +257,25 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
         </div>)}
         <div className="manual-food-actions">
           <button type="button" className="secondary" disabled={mealEntries.length >= MAX_MEAL_ENTRIES} onClick={() => setMealEntries(current => addBlankMealEntry(current))}>{t("Add a food manually")}</button>
-          <button type="button" className="primary" onClick={confirmMealEntries}>{t("Confirm foods and search USDA")}</button>
+          <button type="button" className="primary" onClick={confirmMealEntries}>{t("Confirm foods and find nutrition")}</button>
         </div>
         {entryNotice && <p className="dataset-note" role="status">{t(entryNotice)}</p>}
-        {textConfirmedEntries.length > 0 && <p className="dataset-note">{t("USDA matches are listed below. Choose a verified record and portion for each food. Unmatched household units require grams or a listed USDA portion.")}</p>}
+        {textConfirmedEntries.length > 0 && <p className="dataset-note">{t("Choose verified food information and a portion for each food. If a household measure is unavailable, enter grams or choose a listed portion.")}</p>}
       </div>}
-      {detectedMatches.length > 0 && <section className="detected-food-matches" aria-label={t("USDA lookup for confirmed foods")}>
-        <h3>{t("Confirmed foods: USDA matches")}</h3>
-        <p className="dataset-note">{t("Review the database records and choose the closest match for each food. Foods without a match do not block the available items.")}</p>
+      {detectedMatches.length > 0 && <section className="detected-food-matches" aria-label={t("Nutrition matches for confirmed foods")}>
+        <h3>{t("Confirmed foods: nutrition matches")}</h3>
+        <p className="dataset-note">{t("Review the verified food information and choose the closest match for each food. Foods without a match do not block the available items.")}</p>
         {detectedMatches.map(match => <div className="detected-food-group" key={match.name}>
           <strong>{match.name}</strong>
-          {match.loading ? <span>{t("Searching nutrition database…")}</span> : match.foods.length ? <div className="nutrition-food-results">
-            {match.foods.map(food => <button key={food.fdcId} type="button" className="nutrition-food-option" onClick={() => selectFood(food, match.name)} disabled={detailsLoading}><strong>{food.description}</strong><small>{food.dataType}</small></button>)}
-          </div> : <span>{t(match.error || "No matching USDA record found.")}</span>}
+          {match.loading ? <span>{t("Looking up nutrition information…")}</span> : match.foods.length ? <div className="nutrition-food-results">
+            {match.foods.map(food => <button key={food.fdcId} type="button" className="nutrition-food-option" onClick={() => selectFood(food, match.name)} disabled={detailsLoading}><strong>{food.description}</strong></button>)}
+          </div> : <span>{t(friendlyNutritionMessage(match.error || "No matching nutrition information was found."))}</span>}
         </div>)}
       </section>}
       {searchError && <div className="notice error" role="alert">{searchError}</div>}
       {detailsLoading && <p className="dataset-note" role="status">{t("Loading food portions…")}</p>}
       {selectedFood && <div className="nutrition-add-food card">
-        <div><strong>{selectedFood.description}</strong><small>{selectedFood.dataType} · {t("Reference values per 100 g")}</small></div>
+        <div><strong>{selectedFood.description}</strong><small>{t("Verified values per 100 g")}</small></div>
         <label>
           {t("Quantity")}
           <input type="number" min="0.1" max={unit === "g" ? "10000" : "100"} step="any" value={quantity} onChange={event => setQuantity(event.target.value)} />
@@ -289,7 +290,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
         <button type="button" className="secondary" onClick={addFood}>{t("Add food item")}</button>
         {!selectedFood.portions.length && <small>{t("This record has no verified household measure. Enter the amount in grams.")}</small>}
         {selectedNutrition && <div className="selected-food-nutrition"><strong>{t("Nutrition for selected quantity")} · {selectedGrams} {t("g")}</strong><NutritionValues nutrition={selectedNutrition} translate={t} /></div>}
-        {!selectedNutrition && <small>{t("Enter a quantity to preview the nutrient values from this USDA record.")}</small>}
+        {!selectedNutrition && <small>{t("Enter a quantity to preview the nutrition values for this food.")}</small>}
       </div>}
       {message && <div className={`notice ${message.type || "success"}`} role={message.type === "error" ? "alert" : "status"}>{t(message.text)}</div>}
 
@@ -311,21 +312,20 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
 
       {analysis && <div className="nutrition-analysis-result card" aria-live="polite">
         <div className="section-row">
-          <div><h3>{t("Meal nutrition estimate")}</h3><p>{t("Each food is calculated from its selected USDA record and portion weight.")}</p></div>
+          <div><h3>{t("Meal nutrition estimate")}</h3><p>{t("Each food uses the verified match and portion you selected.")}</p></div>
           <button type="button" className="secondary" onClick={saveMeal} disabled={saving}>{saving ? t("Saving…") : t("Save meal")}</button>
         </div>
         <div className="nutrition-analysis-breakdown">
           {analysis.items.map((item, index) => <article className="nutrition-analysis-item-result" key={`${item.fdcId}-${index}`}>
             <div><strong>{item.foodName}</strong><span>{item.portionDescription} · {item.grams} g</span></div>
             <NutritionValues nutrition={item.nutrition} translate={t} />
-            <a href={item.sourceUrl} target="_blank" rel="noreferrer">{item.source} · {item.dataType}</a>
           </article>)}
         </div>
         <div className="nutrition-analysis-total">
           <h3>{t("Total meal nutrition")}</h3>
           <NutritionValues nutrition={analysis.nutrition} translate={t} />
         </div>
-        <p className="dataset-note">{t(analysis.source)}</p>
+        <p className="dataset-note">{t("Values use the portions or gram amounts you selected. Any missing information stays unavailable.")}</p>
         {analysis.warnings?.length > 0 && <div className="notice error"><strong>{t("Dietary warnings")}</strong><ul>{analysis.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul><p>{t("Check ingredients directly; this warning is not a medical safety assessment.")}</p></div>}
       </div>}
     </section>
