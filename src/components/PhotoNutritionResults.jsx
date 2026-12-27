@@ -113,7 +113,7 @@ function PhotoFoodCard({ match, rowId, onItemChange }) {
             {t("Serving or amount")}
             {food.portions.length ? <select value={unit} onChange={event => { setUnit(event.target.value); setQuantity(event.target.value === "g" ? "" : "1"); }}>
               <option value="g">{t("Enter grams")}</option>
-              {food.portions.map(candidate => <option key={candidate.index} value={`p-${candidate.index}`}>{candidate.description} ({candidate.grams} g)</option>)}
+              {food.portions.map(candidate => <option key={candidate.index} value={`p-${candidate.index}`}>{candidate.description} ({candidate.grams} {t("g")})</option>)}
             </select> : <span className="dataset-note">{t("No verified serving size is available. Enter grams.")}</span>}
           </label>
           <label>

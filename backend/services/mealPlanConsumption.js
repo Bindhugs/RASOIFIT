@@ -96,14 +96,13 @@ export function buildPlannedConsumptionEntries(meal) {
   });
 }
 
-/** Refresh only linked consumption rows whose complete nutrition payload was previously missing. */
+/** Refresh linked rows whose saved nutrition was unavailable or partial after a planner recheck. */
 export function refreshMissingPlannedConsumptionNutrition(db, meal, userId) {
   const update = db.prepare(`UPDATE meal_history SET
     calories=?,protein=?,carbs=?,fats=?,sugar=?,fibre=?,nutrition_status=?,nutrition_details=?,
     consumed_ingredients=?,ingredient_quantities=?,estimated_cost=?
     WHERE user_id=? AND planned_meal_id=? AND IFNULL(family_member_id,0)=IFNULL(?,0)
-      AND nutrition_status IN ('unknown','unavailable')
-      AND calories IS NULL AND protein IS NULL AND carbs IS NULL AND fats IS NULL AND sugar IS NULL AND fibre IS NULL`);
+      AND nutrition_status IN ('unknown','unavailable','incomplete')`);
   return buildPlannedConsumptionEntries(meal).reduce((count, entry) => count + update.run(
     entry.nutrition.calories,
     entry.nutrition.protein,

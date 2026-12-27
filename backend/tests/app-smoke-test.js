@@ -93,6 +93,25 @@ try {
     throw new Error("A saved seven-day plan did not retrieve four complete recipe records for each day.");
   }
   console.log("PASS: Seven-day recommendations persist and retrieve four complete recipe records per day");
+  const dayOneBreakfast = persistedPlanRows.find(row => row.plan_date === persistedDates[0] && row.meal_type === "breakfast");
+  const dayTwoBreakfast = persistedPlanRows.find(row => row.plan_date === persistedDates[1] && row.meal_type === "breakfast");
+  await request(`/app/meal-plans/${dayTwoBreakfast.id}/complete`, { method: "PUT", headers });
+  const afterDayTwoCompletion = await request("/app/meal-plans", { headers });
+  const dayOneAfterCompletion = afterDayTwoCompletion.mealPlans.find(row => row.id === dayOneBreakfast.id);
+  const dayTwoAfterCompletion = afterDayTwoCompletion.mealPlans.find(row => row.id === dayTwoBreakfast.id);
+  const exactDayTwoConsumption = (await request("/app/meal-history", { headers })).history.filter(row => row.planned_meal_id === dayTwoBreakfast.id);
+  if (dayOneAfterCompletion.status !== "planned" || dayOneAfterCompletion.completed_at || dayTwoAfterCompletion.status !== "completed" || exactDayTwoConsumption.length !== 1) {
+    throw new Error("Completing Day 2 breakfast changed a different date or meal slot.");
+  }
+  await request(`/app/meal-history/${exactDayTwoConsumption[0].id}`, { method: "DELETE", headers });
+  const afterDayTwoUndo = await request("/app/meal-plans", { headers });
+  if ([dayOneBreakfast.id, dayTwoBreakfast.id].some(id => {
+    const row = afterDayTwoUndo.mealPlans.find(plan => plan.id === id);
+    return row.status !== "planned" || row.completed_at;
+  }) || (await request("/app/meal-history", { headers })).history.some(row => row.planned_meal_id === dayTwoBreakfast.id)) {
+    throw new Error("Undoing Day 2 breakfast changed another meal or failed to restore its own planned status.");
+  }
+  console.log("PASS: Day 2 breakfast completion and undo persist by exact meal ID without changing Day 1");
   const lowBudgetSlot = await request("/app/recommendations", { method: "POST", headers, body: JSON.stringify({ mealType: "dinner", budget: 1, availableIngredients: [], dietaryType: "No preference" }) });
   if (lowBudgetSlot.meals.length || lowBudgetSlot.diagnostics?.afterBudget !== 0 || !/budget/i.test(lowBudgetSlot.unavailableReason || "")) throw new Error("Budget diagnostics did not identify when every recipe exceeds the per-meal budget.");
   const inventorySlot = await request("/app/recommendations", { method: "POST", headers, body: JSON.stringify({ mealType: "breakfast", budget: 25, availableIngredients: ["oats"] }) });
@@ -109,18 +128,30 @@ try {
     throw new Error("A new account should receive the optional assistant nickname prompt.");
   }
   await request("/app/assistant-profile", {
-    method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false, avatar: "spark", theme: "sand" }),
+    method: "PUT", headers, body: JSON.stringify({ avatar: "panda", theme: "sand" }),
+  });
+  const appearanceWithoutNickname = await request("/app/assistant-profile", { headers });
+  if (appearanceWithoutNickname.assistant.nickname || appearanceWithoutNickname.assistant.avatar !== "panda" || appearanceWithoutNickname.assistant.theme !== "sand") throw new Error("Assistant appearance could not be saved without a nickname.");
+  await request("/app/assistant-profile", { method: "PUT", headers, body: JSON.stringify({ avatar: "leaf", theme: "night" }) });
+  const repeatedAppearanceWithoutNickname = await request("/app/assistant-profile", { headers });
+  if (repeatedAppearanceWithoutNickname.assistant.nickname || repeatedAppearanceWithoutNickname.assistant.avatar !== "leaf" || repeatedAppearanceWithoutNickname.assistant.theme !== "night") throw new Error("Repeated appearance saves without a nickname changed nickname state or failed to persist.");
+  await request("/app/assistant-profile", {
+    method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false, avatar: "panda", theme: "sand" }),
   });
   const savedAssistantProfile = await request("/app/assistant-profile", { headers });
-  if (savedAssistantProfile.assistant.nickname !== "Raso" || savedAssistantProfile.assistant.avatar !== "spark" || savedAssistantProfile.assistant.theme !== "sand") throw new Error("Assistant nickname or appearance did not persist for this account.");
+  if (savedAssistantProfile.assistant.nickname !== "Raso" || savedAssistantProfile.assistant.avatar !== "panda" || savedAssistantProfile.assistant.theme !== "sand") throw new Error("Assistant nickname or appearance did not persist for this account.");
+  const longNickname = "Chef".repeat(30);
+  const longNicknameSave = await request("/app/assistant-profile", { method: "PUT", headers, body: JSON.stringify({ nickname: longNickname, skipped: false }) });
+  if (longNicknameSave.assistant.nickname !== longNickname || (await request("/app/assistant-profile", { headers })).assistant.nickname !== longNickname) throw new Error("A nickname longer than 40 characters was rejected or did not persist.");
+  await request("/app/assistant-profile", { method: "PUT", headers, body: JSON.stringify({ avatar: "lion", theme: "sage" }) });
+  const nicknameAfterAppearanceOnly = await request("/app/assistant-profile", { headers });
+  if (nicknameAfterAppearanceOnly.assistant.nickname !== longNickname || nicknameAfterAppearanceOnly.assistant.avatar !== "lion" || nicknameAfterAppearanceOnly.assistant.theme !== "sage") throw new Error("Saving appearance without nickname fields changed the saved nickname.");
+  await request("/app/assistant-profile", { method: "PUT", headers, body: JSON.stringify({ nickname: "Raso", skipped: false }) });
   const assistantReply = await request("/app/assistant", { method: "POST", headers, body: JSON.stringify({ message: "What about allergies?" }) });
   if (!assistantReply.reply.includes("egg") || !assistantReply.reply.includes("cannot guarantee")) {
     throw new Error("Assistant did not use the saved allergy or clearly explain its limits.");
   }
-  const invalidAssistantProfile = await fetch(`${baseUrl}/app/assistant-profile`, {
-    method: "PUT", headers, body: JSON.stringify({ nickname: "x".repeat(41), skipped: false }),
-  });
-  if (invalidAssistantProfile.status !== 400) throw new Error("Invalid assistant nickname was accepted.");
+  if (assistantReply.configured !== false || assistantReply.mode !== "rule-based local assistant" || !assistantReply.setupMessage?.includes("ASSISTANT_API_KEY")) throw new Error("The assistant falsely reported external AI when no provider key was configured.");
   console.log("PASS: Account-scoped assistant nickname, diet/allergy-aware rules and validation");
 
   const firstRecommendations = await request("/app/recommendations", {
@@ -443,9 +474,22 @@ try {
   if (crossAccountPlanCompletion.status !== 404) throw new Error("Another account was able to complete a private planned meal.");
   const familyMemberId = Number(db.prepare("INSERT INTO family_members (user_id,name,age,dietary_type) VALUES (?,?,?,?)").run(registered.user.id, "Private plan member", 20, "Vegetarian").lastInsertRowid);
   db.prepare("UPDATE family_members SET allergies=?,restrictions=? WHERE id=? AND user_id=?").run(JSON.stringify(["peanut"]), JSON.stringify(["No dairy"]), familyMemberId, registered.user.id);
-  db.prepare("UPDATE user_profiles SET living_mode='Family mode' WHERE user_id=?").run(registered.user.id);
   const secondFamilyMemberId = Number(db.prepare("INSERT INTO family_members (user_id,name,age,dietary_type) VALUES (?,?,?,?)").run(registered.user.id, "Second plan member", 34, "Vegetarian").lastInsertRowid);
+  db.prepare("UPDATE user_profiles SET living_mode='Single mode',living_arrangement='With family' WHERE user_id=?").run(registered.user.id);
+  const legacyFamilyMode = await request("/app/recommendations", { method: "POST", headers, body: JSON.stringify({ mealType: "breakfast", budget: 25, includeFamily: true, availableIngredients: [] }) });
+  if (![familyMemberId, secondFamilyMemberId].every(id => legacyFamilyMode.familyRecommendations.some(member => Number(member.memberId) === id))) throw new Error("Family member recommendations disappeared when the legacy living_mode and living_arrangement fields disagreed.");
+  db.prepare("UPDATE user_profiles SET living_mode='Family mode' WHERE user_id=?").run(registered.user.id);
   const familyPlanRecommendations = await Promise.all(PLANNED_MEAL_TYPES.map(mealType => request("/app/recommendations", { method: "POST", headers, body: JSON.stringify({ mealType, budget: 25, availableIngredients: [], availableIngredientsOnly: false, includeFamily: true, dietaryType: "Vegetarian" }) })));
+  const freshFamilyMembers = (await request("/app/family", { headers })).members;
+  for (const mealType of PLANNED_MEAL_TYPES) {
+    const slotResponse = familyPlanRecommendations[PLANNED_MEAL_TYPES.indexOf(mealType)];
+    if (!Array.isArray(slotResponse.familyRecommendations) || !freshFamilyMembers.every(member => slotResponse.familyRecommendations.some(result => Number(result.memberId) === Number(member.id)))) {
+      throw new Error(`The ${mealType} recommendation response did not include each currently saved family member.`);
+    }
+    if (mealType === "breakfast" && !freshFamilyMembers.every(member => slotResponse.familyRecommendations.find(result => Number(result.memberId) === Number(member.id))?.meals?.length)) {
+      throw new Error("A currently saved family member did not receive an eligible breakfast recommendation.");
+    }
+  }
   const generatedFamilyDays = buildFamilyCalendarDays({ durationDays: 2, startDate: "2027-04-01", recommendations: familyPlanRecommendations, budget: 25 });
   if (generatedFamilyDays.length !== 2 || generatedFamilyDays.some(day => day.meals.length !== 8 || day.meals.some(meal => meal.targetScope !== "member"))) throw new Error("Family plan builder did not create four separate member slots for each selected day.");
   const generatedFamilyPlan = await request("/app/meal-plans/batch", { method: "POST", headers, body: JSON.stringify({ requestKey: "app-smoke-generated-family-plan-1", durationDays: 2, days: generatedFamilyDays }) });

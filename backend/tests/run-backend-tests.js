@@ -11,6 +11,9 @@ const temporaryDirectory = realpathSync.native(tmpdir());
 const testNames = [
   "food-domain-test.js",
   "assistant-greeting.test.js",
+  "assistant-nickname.test.js",
+  "assistant-ai.test.js",
+  "assistant-avatar.test.js",
   "assistant-conversation.test.js",
   "dashboard-nutrition.test.js",
   "dashboard-family-profile-ui.test.js",
@@ -102,6 +105,8 @@ async function run() {
     SMTP_USER: "",
     SMTP_PASS: "",
     FDC_API_KEY: "",
+    ASSISTANT_API_KEY: "",
+    VISION_API_KEY: "",
     MAIL_FROM: "",
     APP_BASE_URL: "",
   };

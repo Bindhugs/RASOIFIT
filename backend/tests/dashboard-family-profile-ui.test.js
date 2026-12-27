@@ -37,7 +37,9 @@ test("Family Meals generates durable per-member plans with duration controls and
   assert.match(familyMeals, /Generate family meal plans/);
   assert.match(familyMeals, /durationChoice === "custom"/);
   assert.match(familyMeals, /buildFamilyCalendarDays/);
-  assert.match(familyMeals, /recommendations\.some\(result => members\.some\(member => !\(result\.familyRecommendations/);
+  assert.match(familyMeals, /if \(!memberResult\) throw new Error/);
+  assert.match(familyMeals, /if \(!Array\.isArray\(memberResult\.meals\) \|\| memberResult\.meals\.length === 0\)/);
+  assert.match(familyMeals, /No eligible \$\{mealType\} was found for \$\{member\.name\}/);
   assert.match(familyMeals, /days\.length !== durationDays/);
   assert.doesNotMatch(familyMeals, /\/app\/meal-history/);
   assert.doesNotMatch(familyMeals, /Mark complete|Mark as consumed|Undo consumption/);

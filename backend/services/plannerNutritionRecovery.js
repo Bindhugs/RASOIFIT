@@ -8,7 +8,7 @@ function parsedObject(value) {
   }
 }
 
-export const CURRENT_PLANNER_NUTRITION_VERSION = 3;
+export const CURRENT_PLANNER_NUTRITION_VERSION = 4;
 
 export function preserveNutritionAfterRefreshFailure(rawNutrition, errorMessage, now = Date.now()) {
   const previous = parsedObject(rawNutrition);
@@ -57,10 +57,7 @@ export function shouldRefreshSavedPlanNutrition(row, now = Date.now()) {
     return !Number.isFinite(checkedAt) || now - checkedAt > 15 * 60 * 1000;
   }
   const methodVersion = Number(stored.nutritionMethodVersion || 0);
-  if (methodVersion < CURRENT_PLANNER_NUTRITION_VERSION) {
-    const checkedAt = Date.parse(stored.nutritionCheckedAt || "");
-    return !Number.isFinite(checkedAt) || now - checkedAt > 15 * 60 * 1000;
-  }
+  if (methodVersion < CURRENT_PLANNER_NUTRITION_VERSION) return true;
   const incompleteNeedsAnotherMatch = stored.nutritionStatus === "incomplete"
     && ((Array.isArray(stored.unmatchedIngredients) && stored.unmatchedIngredients.length > 0) || (Array.isArray(stored.lookupErrors) && stored.lookupErrors.length > 0));
   if (stored.nutritionStatus !== "unavailable" && !incompleteNeedsAnotherMatch) return false;

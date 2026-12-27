@@ -1,6 +1,17 @@
 const STORAGE_PREFIX = "rasoifit-assistant-conversation:";
 const MAX_MESSAGES = 200;
 const MAX_MESSAGE_LENGTH = 6000;
+function isOutdatedNicknamePrompt(text) {
+  const normalized = String(text || "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return /\benter (?:a |your )?nickname\b/u.test(normalized)
+    && /\b40 characters\b/u.test(normalized)
+    && /\bskip this step\b/u.test(normalized);
+}
+
+export function sanitizeAssistantReply(reply, fallback) {
+  const cleanReply = typeof reply === "string" ? reply.trim() : "";
+  return cleanReply && !isOutdatedNicknamePrompt(cleanReply) ? cleanReply : fallback;
+}
 
 function defaultStorage() {
   try {
@@ -26,6 +37,7 @@ function normalizeMessages(messages) {
   return (Array.isArray(messages) ? messages : []).flatMap(item => {
     if (!item || !["user", "assistant", "error"].includes(item.role) || typeof item.text !== "string") return [];
     const text = item.text.trim().slice(0, MAX_MESSAGE_LENGTH);
+    if (isOutdatedNicknamePrompt(text)) return [];
     return text ? [{ role: item.role, text }] : [];
   }).slice(-MAX_MESSAGES);
 }

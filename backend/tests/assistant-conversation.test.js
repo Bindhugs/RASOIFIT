@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { getAssistantConversationKey, readAssistantConversation, saveAssistantConversation } from "../../src/services/assistantConversation.js";
+import { getAssistantConversationKey, readAssistantConversation, saveAssistantConversation, sanitizeAssistantReply } from "../../src/services/assistantConversation.js";
 
 function makeStorage(entries = {}) {
   const data = new Map(Object.entries(entries));
@@ -60,4 +60,48 @@ test("malformed entries are ignored and message history stays bounded", () => {
   assert.equal(restored.messages.length, 200);
   assert.equal(restored.messages[0].text, "Message 5");
   assert.equal(restored.scrollTop, 0);
+});
+
+test("obsolete nickname instructions are removed from restored chat and never returned as assistant replies", async () => {
+  const obsoletePrompt = ["Enter a nickname", "up to 40 characters or skip this step."].join(" ");
+  const obsoleteVariant = "Enter your nickname — up to 40 characters; or skip this step!";
+  const storage = makeStorage();
+  const key = "conversation";
+  saveAssistantConversation(key, { messages: [
+    { role: "assistant", text: obsoletePrompt },
+    { role: "assistant", text: `Please ${obsoletePrompt}` },
+    { role: "user", text: obsoletePrompt },
+    { role: "error", text: obsoleteVariant },
+    { role: "user", text: "Can you call me Bunny?" },
+  ] }, storage);
+  const restored = readAssistantConversation(key, storage);
+  assert.deepEqual(restored.messages, [{ role: "user", text: "Can you call me Bunny?" }]);
+  assert.equal(sanitizeAssistantReply(obsoletePrompt, "Hey Bunny!"), "Hey Bunny!");
+  assert.equal(sanitizeAssistantReply("Here is a recipe idea.", "Hey Bunny!"), "Here is a recipe idea.");
+  const appSource = readFileSync(new URL("../../src/App.jsx", import.meta.url), "utf8");
+  assert.equal(appSource.includes(obsoletePrompt), false, "the outdated instruction must not be embedded in the UI");
+});
+
+test("appearance saves never touch chat history or trigger nickname onboarding", () => {
+  const appSource = readFileSync(new URL("../../src/App.jsx", import.meta.url), "utf8");
+  const assistant = appSource.split("function AssistantPage() {")[1]?.split("function SettingsPage(")[0] || "";
+  const appearanceSave = assistant.split("async function saveAppearance(event) {")[1]?.split("async function submitPrompt(")[0] || "";
+  assert.match(appearanceSave, /api\("\/app\/assistant-profile", \{ method: "PUT", body: JSON\.stringify\(\{ avatar: assistantProfile\.avatar \|\| "leaf", theme: assistantProfile\.theme \|\| "sage" \}\) \}\)/);
+  assert.match(appearanceSave, /setAssistantProfile\(data\.assistant\)/);
+  assert.match(appearanceSave, /setAvatarPickerOpen\(false\)/);
+  assert.doesNotMatch(appearanceSave, /api\("\/app\/assistant"|appendMessage|setMessages|setShowNicknameEditor/);
+  assert.match(assistant, /!nicknameLoading && messages\.length === 0/);
+
+  const storage = makeStorage();
+  const key = "appearance-save";
+  const history = [{ role: "user", text: "What can I cook?" }, { role: "assistant", text: "Try lentils and rice." }];
+  for (const scenario of [
+    { nickname: "", avatar: "panda", theme: "sage" },
+    { nickname: "Bunny", avatar: "leaf", theme: "sand" },
+    { nickname: "Bunny", avatar: "lion", theme: "night" },
+    { nickname: "Bunny", avatar: "panda", theme: "sage" },
+  ]) {
+    assert.equal(saveAssistantConversation(key, { messages: history, draft: "", scrollTop: 0 }, storage), true, `${scenario.nickname || "guest"} appearance save should preserve chat`);
+    assert.deepEqual(readAssistantConversation(key, storage).messages, history);
+  }
 });

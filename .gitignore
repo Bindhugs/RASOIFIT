@@ -33,6 +33,11 @@ dist-ssr
 *.sqlite
 *.sqlite3
 
+# Optional dedicated Food Assistant configuration
+ASSISTANT_API_KEY=
+ASSISTANT_MODEL=
+ASSISTANT_API_URL=
+
 # Python
 __pycache__/
 *.py[cod]

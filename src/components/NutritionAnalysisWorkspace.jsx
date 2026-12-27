@@ -252,7 +252,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
         {mealEntries.map((entry, index) => <div className="text-meal-row" key={entry.id}>
           <label>{t("Food name")}<input value={entry.foodName} onChange={event => setMealEntries(current => updateMealEntry(current, index, { foodName: event.target.value, needsReview: false }))} /></label>
           <label>{t("Quantity")}<input type="number" min="0.1" max="100" step="any" value={entry.quantity} onChange={event => setMealEntries(current => updateMealEntry(current, index, { quantity: event.target.value, needsReview: false }))} /></label>
-          <label>{t("Entered unit")}<select value={entry.unit} onChange={event => setMealEntries(current => updateMealEntry(current, index, { unit: event.target.value }))}><option value="g">g</option><option value="item">item</option><option value="piece">piece</option><option value="bowl">bowl</option><option value="cup">cup</option><option value="glass">glass</option><option value="serving">serving</option></select></label>
+          <label>{t("Entered unit")}<select value={entry.unit} onChange={event => setMealEntries(current => updateMealEntry(current, index, { unit: event.target.value }))}><option value="g">g</option><option value="item">{t("item")}</option><option value="piece">{t("piece")}</option><option value="bowl">{t("bowl")}</option><option value="cup">{t("cup")}</option><option value="glass">{t("glass")}</option><option value="serving">{t("serving")}</option></select></label>
           <button type="button" className="icon-button" aria-label={`${t("Remove")} ${entry.foodName}`} onClick={() => setMealEntries(current => removeMealEntry(current, index))}>×</button>
         </div>)}
         <div className="manual-food-actions">
@@ -284,7 +284,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
           {t("Serving unit")}
           <select value={unit} onChange={event => setUnit(event.target.value)}>
             <option value="g">g</option>
-            {selectedFood.portions.map(portion => <option key={portion.index} value={`p-${portion.index}`}>{portion.description} ({portion.grams} g)</option>)}
+            {selectedFood.portions.map(portion => <option key={portion.index} value={`p-${portion.index}`}>{portion.description} ({portion.grams} {t("g")})</option>)}
           </select>
         </label>
         <button type="button" className="secondary" onClick={addFood}>{t("Add food item")}</button>
@@ -303,7 +303,7 @@ export default function NutritionAnalysisWorkspace({ onMealSaved, onAnalysisChan
           <label className="sr-only" htmlFor={`nutrition-unit-${item.rowId}`}>{t("Serving unit")}</label>
           <select id={`nutrition-unit-${item.rowId}`} value={item.unit} onChange={event => updateItem(item.rowId, { unit: event.target.value })}>
             <option value="g">g</option>
-            {item.portions.map(portion => <option key={portion.index} value={`p-${portion.index}`}>{portion.description} ({portion.grams} g)</option>)}
+            {item.portions.map(portion => <option key={portion.index} value={`p-${portion.index}`}>{portion.description} ({portion.grams} {t("g")})</option>)}
           </select>
           <button type="button" className="icon-button" aria-label={`${t("Remove")} ${item.foodName}`} onClick={() => removeItem(item.rowId)}>×</button>
         </div>)}

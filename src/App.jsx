@@ -16,7 +16,8 @@ import { getAssistantGreeting } from "./services/assistantGreeting";
 import { summarizeNutritionRecords } from "./services/nutritionSummary";
 import { buildDashboardNutrition } from "./services/dashboardNutrition";
 import { buildMealHistoryDiary, getMealHistoryPersonSlot } from "./services/mealHistoryDiary";
-import { getAssistantConversationKey, readAssistantConversation, saveAssistantConversation } from "./services/assistantConversation";
+import { getAssistantConversationKey, readAssistantConversation, saveAssistantConversation, sanitizeAssistantReply } from "./services/assistantConversation";
+import { resolveSessionRoute } from "./services/routeAccess";
 import "./App.css";
 
 const navItems = [
@@ -167,7 +168,7 @@ function Notice({ notice }) {
 
 function App() {
   const routeFromHash = () => location.hash.slice(1).split("?")[0] || "home";
-  const [route, setRoute] = useState(routeFromHash);
+  const [route, setRoute] = useState(() => resolveSessionRoute(routeFromHash(), Boolean(getToken())));
   const [token, setToken] = useState(() => getToken());
   const [sessionExpired, setSessionExpired] = useState(() => consumeExpiredSessionFlag());
   const [theme, setTheme] = useState(() => localStorage.getItem("rasoifit-theme") || "light");
@@ -190,7 +191,11 @@ function App() {
   const appErrors = [...new Set([settingsLoadError, dietaryLoadError, dietarySaveError].filter(Boolean))];
 
   useEffect(() => {
-    const onHash = () => setRoute(routeFromHash());
+    const onHash = () => {
+      const nextRoute = resolveSessionRoute(routeFromHash(), Boolean(getToken()));
+      if (nextRoute !== routeFromHash()) location.hash = nextRoute;
+      setRoute(nextRoute);
+    };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -470,10 +475,10 @@ function LandingPage({ go, theme, setTheme, dietaryType, setDietaryType }) {
       </nav>
       <section className="hero-section">
         <div className="hero-content">
-          <p className="eyebrow">Everyday nutrition, made understandable</p>
-          <h1>Understand food. <em>Build balanced meals.</em></h1>
-          <p className="hero-copy">RASOIFIT helps you learn about nutrition, make balanced meals from everyday ingredients and explore practical food choices.</p>
-          <p className="hero-proof">Clear, approachable nutrition information for real routines — not a one-size-fits-all diet.</p>
+          <p className="eyebrow">{t("Everyday nutrition, made understandable")}</p>
+          <h1>{t("Understand food.")} <em>{t("Build balanced meals.")}</em></h1>
+          <p className="hero-copy">{t("RASOIFIT helps you learn about nutrition, make balanced meals from everyday ingredients and explore practical food choices.")}</p>
+          <p className="hero-proof">{t("Clear, approachable nutrition information for real routines — not a one-size-fits-all diet.")}</p>
           <DietaryPreferenceSelector value={dietaryType} onChange={setDietaryType} />
           <div className="landing-cta">
             <button className="primary large" onClick={() => go("register")}>{t("Create account")}</button>
@@ -486,47 +491,47 @@ function LandingPage({ go, theme, setTheme, dietaryType, setDietaryType }) {
       </section>
       <section className="learning-section" aria-labelledby="nutrients-title">
         <div className="learning-heading">
-          <p className="eyebrow">Nutrition basics</p>
-          <h2 id="nutrients-title">Essential nutrients, simply explained</h2>
-          <p>Different nutrients work together to support the body. A varied eating pattern is more useful than focusing on a single food.</p>
+          <p className="eyebrow">{t("Nutrition basics")}</p>
+          <h2 id="nutrients-title">{t("Essential nutrients, simply explained")}</h2>
+          <p>{t("Different nutrients work together to support the body. A varied eating pattern is more useful than focusing on a single food.")}</p>
         </div>
         <div className="learning-grid nutrient-learning-grid">
           {nutrients.map(([title, description], index) => (
             <article className="learning-card" key={title}>
               <span className="learning-number">0{index + 1}</span>
-              <h3>{title}</h3>
-              <p>{description}</p>
+              <h3>{t(title)}</h3>
+              <p>{t(description)}</p>
             </article>
           ))}
         </div>
       </section>
       <section className="learning-section age-learning-section" aria-labelledby="age-nutrition-title">
         <div className="learning-heading">
-          <p className="eyebrow">Nutrition through life</p>
-          <h2 id="age-nutrition-title">Needs can change with age</h2>
-          <p>Growth, activity, health and life stage all matter. These are general learning points, not individual nutrition prescriptions.</p>
+          <p className="eyebrow">{t("Nutrition through life")}</p>
+          <h2 id="age-nutrition-title">{t("Needs can change with age")}</h2>
+          <p>{t("Growth, activity, health and life stage all matter. These are general learning points, not individual nutrition prescriptions.")}</p>
         </div>
         <div className="learning-grid age-learning-grid">
           {ageGroups.map(([title, description]) => (
             <article className="learning-card" key={title}>
-              <h3>{title}</h3>
-              <p>{description}</p>
+              <h3>{t(title)}</h3>
+              <p>{t(description)}</p>
             </article>
           ))}
         </div>
       </section>
       <section className="muscle-learning-section" aria-labelledby="muscle-maintenance-title">
         <div>
-          <p className="eyebrow">Strength across life</p>
-          <h2 id="muscle-maintenance-title">Muscle maintenance matters at every age</h2>
+          <p className="eyebrow">{t("Strength across life")}</p>
+          <h2 id="muscle-maintenance-title">{t("Muscle maintenance matters at every age")}</h2>
         </div>
         <div className="muscle-learning-copy">
-          <p>Muscle supports movement, everyday tasks and independence. Strength can decline with age or inactivity, so balanced nutrition and regular resistance activity are useful parts of a healthy routine.</p>
-          <p>Protein supplies building blocks for muscle repair and maintenance. Overall energy, a range of foods, rest and sleep also matter. Needs vary between people; a healthcare professional can help with individual concerns.</p>
+          <p>{t("Muscle supports movement, everyday tasks and independence. Strength can decline with age or inactivity, so balanced nutrition and regular resistance activity are useful parts of a healthy routine.")}</p>
+          <p>{t("Protein supplies building blocks for muscle repair and maintenance. Overall energy, a range of foods, rest and sleep also matter. Needs vary between people; a healthcare professional can help with individual concerns.")}</p>
         </div>
       </section>
       <section className="landing-disclaimer">
-        <p>RASOIFIT's nutrition information is general education. It is not medical advice, and no single eating pattern suits everyone.</p>
+        <p>{t("RASOIFIT's nutrition information is general education. It is not medical advice, and no single eating pattern suits everyone.")}</p>
       </section>
     </div>
   );
@@ -1277,13 +1282,8 @@ function PlannerPage({ dietaryType, dietaryReady }) {
                       {availableInventory.length > 0 && meal.available && meal.missingIngredients?.length > 0 && <small className="planner-additional-ingredients"><strong>{t("Additional ingredients needed")}:</strong> {meal.missingIngredients.map(item => t(item)).join(", ")}</small>}
                       {meal.instructions?.length > 0 && <ol className="planner-meal-instructions">{meal.instructions.map((instruction, instructionIndex) => <li key={instructionIndex}>{t(instruction)}</li>)}</ol>}
                       <div className="planner-meal-meta">
+                        <span>{perPersonNutrition?.calories === null || perPersonNutrition?.calories === undefined || perPersonNutrition?.calories === "" ? t("Calories unavailable") : t("Estimated calories") + ": " + formatAmount(perPersonNutrition.calories) + " kcal"}</span>
                         <span>{meal.estimatedCost === null || meal.estimatedCost === undefined || meal.estimatedCost === "" ? t("Price unavailable") : t("Estimated price") + ": ₹" + formatAmount(meal.estimatedCost)}</span>
-                      </div>
-                      <div className="planner-meal-nutrition" aria-label={t("Estimated nutrition per serving")}>
-                        {[["calories", "Calories", "kcal"], ["protein", "Protein", "g"], ["carbs", "Carbohydrates", "g"], ["fats", "Fat", "g"], ["fibre", "Fibre", "g"], ["sugar", "Sugar", "g"]].map(([key, label, unit]) => {
-                          const value = perPersonNutrition?.[key];
-                          return <div className="planner-nutrient-value" key={key}><span>{t(label)}</span><strong>{value === null || value === undefined || value === "" ? t("Unavailable") : `${formatAmount(value)} ${t(unit)}`}</strong></div>;
-                        })}
                       </div>
                     </div>
                     </article>;
@@ -1898,13 +1898,9 @@ function HistoryPage({ dietaryType, dietaryReady }) {
   }
 
   function renderConsumedMeal(row) {
-    const availableNutrients = [["protein", "Protein"], ["carbs", "Carbohydrates"], ["fats", "Fat"], ["fibre", "Fibre"], ["sugar", "Sugar"]]
-      .filter(([key]) => row[key] !== null && row[key] !== undefined && row[key] !== "" && Number.isFinite(Number(row[key])))
-      .map(([key, label]) => `${t(label)}: ${formatNutrient(row[key])} ${t("g")}`);
     return <article className="diary-meal-card diary-meal-card--consumed" key={`consumed-${row.id}`}>
       <div className="diary-meal-heading"><div><strong>{t(row.meal_name)}</strong>{row.family_member_name && <small>{t("For")} {row.family_member_name}</small>}</div><span className="diary-status diary-status--completed">{t("Completed")} ✓</span></div>
       <p className="diary-meal-estimates">{row.calories === null || row.calories === undefined || row.calories === "" ? t("Calories unavailable") : `${formatNutrient(row.calories)} ${t("kcal")}`} <span aria-hidden="true">|</span> {row.estimated_cost === null || row.estimated_cost === undefined || row.estimated_cost === "" ? t("Price unavailable") : `₹${formatNutrient(row.estimated_cost)}`}</p>
-      {availableNutrients.length > 0 && <p className="diary-consumed-nutrients">{availableNutrients.join(" · ")}</p>}
       <div className="diary-meal-actions">{row.planned_meal_id ? <button type="button" className="secondary" onClick={() => removeEntry(row.id)} disabled={removingId === row.id}>{t("Undo consumption")}</button> : <button type="button" className="icon-button" aria-label={`${t("Remove")} ${row.meal_name}`} onClick={() => removeEntry(row.id)} disabled={removingId === row.id}><Icon name="trash" /></button>}</div>
     </article>;
   }
@@ -1917,7 +1913,6 @@ function HistoryPage({ dietaryType, dietaryReady }) {
     return <article className="diary-meal-card diary-meal-card--planned" key={`planned-${plan.id}`}>
       <div className="diary-meal-heading"><div><strong>{t(plan.name)}</strong></div><span className={`diary-status diary-status--${mealStatusClass}`}>{t(mealStatus)}</span></div>
       <p className="diary-meal-estimates">{nutrition?.calories === null || nutrition?.calories === undefined || nutrition?.calories === "" ? t("Calories unavailable") : `${formatNutrient(nutrition.calories)} ${t("kcal")}`} <span aria-hidden="true">|</span> {plan.estimated_cost === null || plan.estimated_cost === undefined || plan.estimated_cost === "" ? t("Price unavailable") : `₹${formatNutrient(plan.estimated_cost)}`}</p>
-      {nutrition && <p className="history-meal-nutrients">{[["protein", "Protein"], ["carbs", "Carbohydrates"], ["fats", "Fat"], ["fibre", "Fibre"], ["sugar", "Sugar"]].map(([key, label]) => `${t(label)}: ${nutrition[key] === null || nutrition[key] === undefined || nutrition[key] === "" ? t("Unavailable") : `${formatNutrient(nutrition[key])} ${t("g")}`}`).join(" · ")}</p>}
       <div className="saved-plan-actions"><button type="button" className="secondary" disabled={consumedPlanIds.has(Number(plan.id)) || replacingId === plan.id} onClick={() => loadReplacementOptions(plan)}>{replacement?.open ? t("Hide replacements") : t("Replace meal")}</button><button type="button" className="secondary" disabled={consumedPlanIds.has(Number(plan.id)) || plan.status === "needs_replacement"} onClick={() => completePlanMeal(plan.id)}>{t("Mark as consumed")}</button><button type="button" className="icon-button" aria-label={`${t("Delete")} ${plan.name}`} disabled={removingId === `plan-${plan.id}`} onClick={() => removeSavedPlan(plan.id)}><Icon name="trash" /></button></div>
       {replacement?.open && <div className="history-replacement-options">{replacement.loading ? <p role="status">{t("Finding meals that match your saved profile…")}</p> : replacement.error ? <p role="alert">{t(replacement.error)}</p> : replacement.options.map((option, index) => <button type="button" className="history-replacement-option" key={`${plan.id}-${option.name}-${index}`} disabled={replacingId === plan.id} onClick={() => replacePlannedMeal(plan, option)}><span>{t(option.name)}</span><small>{option.estimatedCost === null || option.estimatedCost === undefined ? t("Price unavailable") : `₹${formatNutrient(option.estimatedCost)}`}</small></button>)}</div>}
     </article>;
@@ -1940,7 +1935,12 @@ function HistoryPage({ dietaryType, dietaryReady }) {
             <div className="history-day-meal-scroll"><div className="history-day-meal-rows">{day.slots.map(slot => {
               const projection = getMealHistoryPersonSlot(slot, null);
               const plan = projection.planned[0];
-              return <section className="history-day-meal-column" key={slot.mealType}><h3>{mealTypeLabel(slot.mealType, t)}</h3><div className="diary-meal-list">{projection.primaryConsumed ? <>{renderConsumedMeal(projection.primaryConsumed)}{projection.additionalConsumed.length > 0 && <details className="history-earlier-records"><summary>{projection.additionalConsumed.length} {t("earlier consumption records")}</summary>{projection.additionalConsumed.map(renderConsumedMeal)}</details>}</> : plan ? renderPlannedMeal(plan) : projection.completedElsewhere.length ? <div className="diary-meal-completion-reference" role="status"><strong>{projection.completedElsewhere[0].record.meal_name}</strong><span>{t("Completed on")} {formatDiaryDate(projection.completedElsewhere[0].consumedDate)}</span></div> : <p className="diary-slot-empty">—</p>}</div></section>;
+              return <section className="history-day-meal-column" key={slot.mealType}><h3>{mealTypeLabel(slot.mealType, t)}</h3><div className="diary-meal-list">
+                {projection.primaryConsumed && <>{renderConsumedMeal(projection.primaryConsumed)}{projection.additionalConsumed.length > 0 && <details className="history-earlier-records"><summary>{projection.additionalConsumed.length} {t("earlier consumption records")}</summary>{projection.additionalConsumed.map(renderConsumedMeal)}</details>}</>}
+                {plan && renderPlannedMeal(plan)}
+                {!projection.primaryConsumed && !plan && projection.completedElsewhere.length > 0 && <div className="diary-meal-completion-reference" role="status"><strong>{projection.completedElsewhere[0].record.meal_name}</strong><span>{t("Completed on")} {formatDiaryDate(projection.completedElsewhere[0].consumedDate)}</span></div>}
+                {!projection.primaryConsumed && !plan && !projection.completedElsewhere.length && <p className="diary-slot-empty">—</p>}
+              </div></section>;
             })}{(day.otherConsumed.length > 0 || day.otherPlanned.length > 0) && <section className="history-day-meal-column"><h3>{t("Other meals")}</h3><div className="diary-meal-list">{day.otherConsumed.map(renderConsumedMeal)}{day.otherPlanned.map(renderPlannedMeal)}</div></section>}</div></div>
             <section className="diary-summary-footer" aria-label={t("Daily summary")}>
               <h3>{t("Daily summary")}</h3>
@@ -2156,10 +2156,13 @@ function FamilyMealsPage() {
     setGenerating(true);
     setNotice(null);
     try {
-      const [profileData, inventoryData] = await Promise.all([api("/profile"), api("/app/ingredients")]);
+      const [profileData, inventoryData, familyData] = await Promise.all([api("/profile"), api("/app/ingredients"), api("/app/family")]);
+      const currentMembers = Array.isArray(familyData.members) ? familyData.members : [];
+      setMembers(currentMembers);
+      if (!currentMembers.length) throw new Error("No saved family members were found for this account. Add a family member and try again.");
       const profile = profileData.profile || {};
       const monthlyBudget = Number(profile.monthly_budget ?? profile.monthlyBudget);
-      const mealBudget = Number.isFinite(monthlyBudget) && monthlyBudget > 0 ? monthlyBudget / 120 / Math.max(members.length, 1) : undefined;
+      const mealBudget = Number.isFinite(monthlyBudget) && monthlyBudget > 0 ? monthlyBudget / 120 / currentMembers.length : undefined;
       const availableIngredients = (inventoryData.ingredients || []).map(item => item.name).filter(name => typeof name === "string");
       const recommendations = await Promise.all(PLANNED_MEAL_TYPES.map(mealType => api("/app/recommendations", {
         method: "POST",
@@ -2172,9 +2175,20 @@ function FamilyMealsPage() {
           ...(profile.dietary_type || profile.dietaryType ? { dietaryType: profile.dietary_type || profile.dietaryType } : {}),
         }),
       })));
-      if (recommendations.some(result => members.some(member => !(result.familyRecommendations || []).some(item => Number(item.memberId) === Number(member.id))))) throw new Error("The recommendation service did not return individual results for every family member and meal slot. No plan was saved.");
+      for (let index = 0; index < PLANNED_MEAL_TYPES.length; index += 1) {
+        const mealType = PLANNED_MEAL_TYPES[index];
+        const result = recommendations[index];
+        for (const member of currentMembers) {
+          const memberResult = (result.familyRecommendations || []).find(item => Number(item.memberId) === Number(member.id));
+          if (!memberResult) throw new Error(`No recommendation response was returned for ${member.name} — ${mealType}. No family plan was saved.`);
+          if (!Array.isArray(memberResult.meals) || memberResult.meals.length === 0) {
+            const reason = typeof memberResult.unavailableReason === "string" ? ` ${memberResult.unavailableReason}` : "";
+            throw new Error(`No eligible ${mealType} was found for ${member.name}.${reason} No family plan was saved.`);
+          }
+        }
+      }
       const days = buildFamilyCalendarDays({ durationDays, startDate: localDateInputValue(), recommendations, budget: mealBudget ?? null });
-      if (days.length !== durationDays || days.some(day => day.meals.length !== members.length * PLANNED_MEAL_TYPES.length)) throw new Error("The family planner did not build four slots for every member and day. No plan was saved.");
+      if (days.length !== durationDays || days.some(day => day.meals.length !== currentMembers.length * PLANNED_MEAL_TYPES.length)) throw new Error("The family planner did not build four slots for every member and day. No plan was saved.");
       const requestSignature = JSON.stringify({ durationDays, days });
       if (!requestKeyRef.current || requestKeyRef.current.signature !== requestSignature) {
         requestKeyRef.current = { signature: requestSignature, key: globalThis.crypto?.randomUUID?.() || `family-plan-${Date.now()}-${Math.random().toString(16).slice(2)}` };
@@ -2215,7 +2229,7 @@ function FamilyMealsPage() {
         method: "POST",
         body: JSON.stringify({
           mealType: plan.meal_type,
-          ...(Number(plan.budget) > 0 ? { budget: Number(plan.budget) / PLANNED_MEAL_TYPES.length } : {}),
+          ...(Number(plan.budget) > 0 ? { budget: Number(plan.budget) } : {}),
           availableIngredients: (inventoryData.ingredients || []).map(item => item.name).filter(Boolean),
           availableIngredientsOnly: false,
           includeFamily: true,
@@ -2257,6 +2271,7 @@ function FamilyMealsPage() {
     const cost = plan.estimated_cost ?? plan.estimatedCost;
     return {
       nutrition: Object.fromEntries(["calories", "protein", "carbs", "fats", "fibre", "sugar"].map(key => [key, value(key)])),
+      partialNutrients: plan.nutrition?.nutritionStatus === "incomplete" ? (plan.nutrition.unavailableNutrients || []) : [],
       cost: cost === null || cost === undefined || cost === "" || !Number.isFinite(Number(cost)) ? null : Math.round(Number(cost) * factor * 100) / 100,
     };
   };
@@ -2295,7 +2310,7 @@ function FamilyMealsPage() {
                     <h4>{t(slot === "snacks" ? "Snacks" : slot[0].toUpperCase() + slot.slice(1))}</h4>
                     {!plan ? <p className="family-meal-unavailable">{t("No meal planned")}</p> : <>
                       <strong>{plan.name}</strong>
-                      <div className="family-meal-nutrients">{[["calories", "Calories", "kcal"], ["protein", "Protein", "g"], ["carbs", "Carbohydrates", "g"], ["fats", "Fat", "g"], ["fibre", "Fibre", "g"], ["sugar", "Sugar", "g"]].map(([keyName, label, unit]) => <span key={keyName}><small>{t(label)}</small><strong>{values.nutrition[keyName] === null ? t("Unavailable") : `${values.nutrition[keyName]} ${t(unit)}`}</strong></span>)}</div>
+                      <div className="family-meal-nutrients">{[["calories", "Calories", "kcal"], ["protein", "Protein", "g"], ["carbs", "Carbohydrates", "g"], ["fats", "Fat", "g"], ["fibre", "Fibre", "g"], ["sugar", "Sugar", "g"]].map(([keyName, label, unit]) => <span key={keyName}><small>{t(label)}</small><strong>{values.nutrition[keyName] === null ? t("Unavailable") : `${values.nutrition[keyName]} ${t(unit)}`}{values.nutrition[keyName] !== null && values.partialNutrients.includes(keyName) && <em>{t("Partial")}</em>}</strong></span>)}</div>
                       <p className="family-meal-values">{values.cost === null ? t("Price unavailable") : `${t("Estimated price")}: ₹${values.cost}`}</p>
                       <p className="family-meal-status">{t("Planned")}</p>
                       <div className="family-meal-actions">
@@ -2319,6 +2334,15 @@ const ASSISTANT_PROMPTS = [
   "How does meal budget work?",
 ];
 
+const ASSISTANT_AVATARS = [
+  ["leaf", "Leaf", "🌿"], ["bowl", "Meal bowl", "🥣"], ["spark", "Spark", "✨"],
+  ["lion", "Lion", "🦁"], ["panda", "Panda", "🐼"], ["bear", "Bear", "🐻"],
+  ["elephant", "Elephant", "🐘"], ["tiger", "Tiger", "🐯"], ["penguin", "Penguin", "🐧"],
+  ["girl", "Girl", "👧"], ["boy", "Boy", "👦"], ["web-hero", "Web hero", "🕸️"],
+  ["masked-hero", "Masked hero", "🥷"], ["green-hero", "Green strong hero", "💪"], ["flying-hero", "Flying hero", "🦸"],
+];
+const ASSISTANT_AVATAR_GLYPHS = Object.fromEntries(ASSISTANT_AVATARS.map(([id, , glyph]) => [id, glyph]));
+
 function AssistantPage() {
   const { t } = useTranslation();
   const [conversationKey] = useState(getAssistantConversationKey);
@@ -2331,11 +2355,14 @@ function AssistantPage() {
   const chatMessagesRef = useRef(null);
   const [busy, setBusy] = useState(false);
   const [assistantProfile, setAssistantProfile] = useState({ nickname: "", skipped: false });
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const [nickname, setNickname] = useState("");
   const [appearanceSaving, setAppearanceSaving] = useState(false);
+  const [appearanceError, setAppearanceError] = useState("");
   const [nicknameLoading, setNicknameLoading] = useState(true);
   const [nicknameSaving, setNicknameSaving] = useState(false);
   const [showNicknameEditor, setShowNicknameEditor] = useState(false);
+  const [aiConfigured, setAiConfigured] = useState(null);
   const assistantTurnCount = useRef(initialConversation.messages.filter(item => item.role === "assistant").length);
   const greeting = getAssistantGreeting(assistantProfile.nickname, t);
 
@@ -2370,13 +2397,20 @@ function AssistantPage() {
     api("/app/assistant-profile").then(data => {
       setAssistantProfile(data.assistant);
       setNickname(data.assistant.nickname);
+      setAiConfigured(Boolean(data.aiConfigured));
     }).catch(() => {}).finally(() => setNicknameLoading(false));
   }, []);
 
-  async function saveNickname(skipped) {
+  async function saveNickname() {
+    const cleanNickname = nickname.trim();
+    if (!cleanNickname) {
+      setNickname(assistantProfile.nickname || "");
+      setShowNicknameEditor(false);
+      return;
+    }
     setNicknameSaving(true);
     try {
-      const data = await api("/app/assistant-profile", { method: "PUT", body: JSON.stringify({ nickname, skipped }) });
+      const data = await api("/app/assistant-profile", { method: "PUT", body: JSON.stringify({ nickname: cleanNickname, skipped: false }) });
       setAssistantProfile(data.assistant);
       setNickname(data.assistant.nickname || "");
       setShowNicknameEditor(false);
@@ -2390,11 +2424,13 @@ function AssistantPage() {
   async function saveAppearance(event) {
     event.preventDefault();
     setAppearanceSaving(true);
+    setAppearanceError("");
     try {
-      const data = await api("/app/assistant-profile", { method: "PUT", body: JSON.stringify({ nickname: assistantProfile.nickname || undefined, skipped: assistantProfile.skipped, avatar: assistantProfile.avatar || "leaf", theme: assistantProfile.theme || "sage" }) });
+      const data = await api("/app/assistant-profile", { method: "PUT", body: JSON.stringify({ avatar: assistantProfile.avatar || "leaf", theme: assistantProfile.theme || "sage" }) });
       setAssistantProfile(data.assistant);
+      setAvatarPickerOpen(false);
     } catch (error) {
-      appendMessage({ role: "error", text: error.message });
+      setAppearanceError(error.message || "Appearance could not be saved.");
     } finally { setAppearanceSaving(false); }
   }
 
@@ -2405,9 +2441,11 @@ function AssistantPage() {
     appendMessage({ role: "user", text });
     setBusy(true);
     try {
-      const d = await api("/app/assistant", { method: "POST", body: JSON.stringify({ message: text, useNickname: assistantTurnCount.current > 0 && assistantTurnCount.current % 3 === 0 }) });
+      const history = messagesRef.current.filter(item => ["user", "assistant"].includes(item.role)).slice(-12).map(item => ({ role: item.role, content: item.text }));
+      const d = await api("/app/assistant", { method: "POST", body: JSON.stringify({ message: text, history, useNickname: assistantTurnCount.current > 0 && assistantTurnCount.current % 3 === 0 }) });
       assistantTurnCount.current += 1;
-      appendMessage({ role: "assistant", text: d.reply });
+      setAiConfigured(Boolean(d.configured));
+      appendMessage({ role: "assistant", text: sanitizeAssistantReply(d.reply, greeting) });
     } catch (error) {
       appendMessage({ role: "error", text: error.message });
     } finally {
@@ -2422,21 +2460,23 @@ function AssistantPage() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Rule-based assistant" title="Food assistant" />
-      <p className="dataset-note assistant-mode-note">{t("Local rule-based assistant — no external AI API is configured.")}</p>
-      {!nicknameLoading && !assistantProfile.nickname && !assistantProfile.skipped && <section className="card assistant-nickname-prompt">
-        <h2>{t("What should I call you?")}</h2>
-        <p>{t("You can save a nickname for a more personal greeting, or skip this step. You can change it later.")}</p>
-        <label>{t("Nickname")}<input value={nickname} onChange={event => setNickname(event.target.value)} maxLength={40} /></label>
-        <button type="button" className="primary" disabled={nicknameSaving || !nickname.trim()} onClick={() => saveNickname(false)}>{t("Personalize Assistant")}</button>
-        <button type="button" className="text-button" disabled={nicknameSaving} onClick={() => saveNickname(true)}>{t("Continue Without Setup")}</button>
+      <PageHeader eyebrow="Food and nutrition assistant" title="Food assistant" />
+      {aiConfigured === false && <p className="dataset-note assistant-mode-note" role="status">{t("Local fallback is active. Set ASSISTANT_API_KEY on the backend to enable external AI answers.")}</p>}
+      {aiConfigured === true && <p className="dataset-note assistant-mode-note" role="status">{t("External AI is configured. Provider availability is checked when you send a message.")}</p>}
+      {!nicknameLoading && <section className="card assistant-nickname-card">
+        {showNicknameEditor ? <>
+          <div><p className="eyebrow">{t("Optional personalization")}</p><h2>{t("Set nickname")}</h2></div>
+          <label>{t("Nickname")}<input value={nickname} onChange={event => setNickname(event.target.value)} autoFocus /></label>
+          <div className="assistant-nickname-actions"><button type="button" className="primary" disabled={nicknameSaving} onClick={saveNickname}>{t("Okay")}</button><button type="button" className="secondary" disabled={nicknameSaving} onClick={() => { setNickname(assistantProfile.nickname || ""); setShowNicknameEditor(false); }}>{t("Cancel")}</button></div>
+        </> : <>
+          <div><p className="eyebrow">{t("Optional personalization")}</p><h2>{assistantProfile.nickname ? t("Your assistant nickname") : t("Use Food Assistant without a nickname")}</h2>{assistantProfile.nickname && <p>{t("The assistant will call you")} {assistantProfile.nickname}.</p>}</div>
+          <button type="button" className="secondary" onClick={() => { setNickname(assistantProfile.nickname || ""); setShowNicknameEditor(true); }}>{assistantProfile.nickname ? t("Change nickname") : t("Set nickname")}</button>
+        </>}
       </section>}
-      {(assistantProfile.nickname || assistantProfile.skipped || showNicknameEditor) && <div className="assistant-nickname-control">
-        {showNicknameEditor ? <><label>{t("Nickname")}<input value={nickname} onChange={event => setNickname(event.target.value)} maxLength={40} /></label><button type="button" className="secondary" disabled={nicknameSaving || !nickname.trim()} onClick={() => saveNickname(false)}>{t("Save nickname")}</button><button type="button" className="text-button" onClick={() => setShowNicknameEditor(false)}>{t("Cancel")}</button></> : <button type="button" className="text-button" onClick={() => setShowNicknameEditor(true)}>{t("Personalize Assistant")}</button>}
-      </div>}
-      {!nicknameLoading && (assistantProfile.nickname || assistantProfile.skipped || showNicknameEditor) && <form className="card assistant-appearance" onSubmit={saveAppearance}>
+      {!nicknameLoading && <form className="card assistant-appearance" onSubmit={saveAppearance}>
         <div><p className="eyebrow">{t("Personalize Assistant")}</p><h2>{t("Customize Appearance")}</h2></div>
-        <label>{t("Avatar")}<select value={assistantProfile.avatar || "leaf"} onChange={event => setAssistantProfile(current => ({ ...current, avatar: event.target.value }))}><option value="leaf">{t("Leaf")}</option><option value="bowl">{t("Meal bowl")}</option><option value="spark">{t("Spark")}</option></select></label>
+        {appearanceError && <Notice notice={{ type: "error", text: appearanceError }} />}
+        {avatarPickerOpen ? <fieldset className="assistant-avatar-picker" id="assistant-avatar-picker"><legend>{t("Choose an avatar")}</legend><div className="assistant-avatar-grid">{ASSISTANT_AVATARS.map(([id, label, glyph]) => <button type="button" key={id} className={`assistant-avatar-choice${(assistantProfile.avatar || "leaf") === id ? " is-selected" : ""}`} aria-label={t(label)} title={t(label)} aria-pressed={(assistantProfile.avatar || "leaf") === id} onClick={() => setAssistantProfile(current => ({ ...current, avatar: id }))}><span aria-hidden="true">{glyph}</span></button>)}</div></fieldset> : <div className="assistant-avatar-summary"><span className="assistant-avatar-preview" role="img" aria-label={t(ASSISTANT_AVATARS.find(([id]) => id === (assistantProfile.avatar || "leaf"))?.[1] || "Leaf")}>{ASSISTANT_AVATAR_GLYPHS[assistantProfile.avatar] || ASSISTANT_AVATAR_GLYPHS.leaf}</span><button type="button" className="secondary assistant-avatar-change" aria-expanded={false} aria-controls="assistant-avatar-picker" onClick={() => setAvatarPickerOpen(true)}>{t("Change Avatar")}</button></div>}
         <label>{t("Choose Background")}<select value={assistantProfile.theme || "sage"} onChange={event => setAssistantProfile(current => ({ ...current, theme: event.target.value }))}><option value="sage">{t("Sage")}</option><option value="sand">{t("Warm sand")}</option><option value="night">{t("Night")}</option></select></label>
         <button type="submit" className="secondary" disabled={appearanceSaving}>{appearanceSaving ? t("Saving…") : t("Save appearance")}</button>
       </form>}
@@ -2447,8 +2487,8 @@ function AssistantPage() {
       </div>
       <div className={`chat-card card assistant-theme-${assistantProfile.theme || "sage"}`}>
         <div className="chat-messages" ref={chatMessagesRef} onScroll={event => { scrollTopRef.current = event.currentTarget.scrollTop; }}>
-          {!nicknameLoading && messages.length === 0 && <div className="chat-message assistant" key="assistant-greeting"><span className={`assistant-avatar assistant-avatar-${assistantProfile.avatar || "leaf"}`} aria-hidden="true">{({ leaf: "✿", bowl: "◉", spark: "✦" })[assistantProfile.avatar || "leaf"]}</span>{greeting}</div>}
-          {messages.map((m, i) => <div className={`chat-message ${m.role}`} key={i}>{m.role === "assistant" && <span className={`assistant-avatar assistant-avatar-${assistantProfile.avatar || "leaf"}`} aria-hidden="true">{({ leaf: "✿", bowl: "◉", spark: "✦" })[assistantProfile.avatar || "leaf"]}</span>}{t(m.text)}</div>)}
+          {!nicknameLoading && messages.length === 0 && <div className="chat-message assistant" key="assistant-greeting"><span className={`assistant-avatar assistant-avatar-${assistantProfile.avatar || "leaf"}`} aria-hidden="true">{ASSISTANT_AVATAR_GLYPHS[assistantProfile.avatar] || ASSISTANT_AVATAR_GLYPHS.leaf}</span>{greeting}</div>}
+          {messages.map((m, i) => <div className={`chat-message ${m.role}`} key={i}>{m.role === "assistant" && <span className={`assistant-avatar assistant-avatar-${assistantProfile.avatar || "leaf"}`} aria-hidden="true">{ASSISTANT_AVATAR_GLYPHS[assistantProfile.avatar] || ASSISTANT_AVATAR_GLYPHS.leaf}</span>}{t(m.text)}</div>)}
           {busy && <div className="chat-message assistant">{t("Thinking…")}</div>}
         </div>
         <form onSubmit={send}>

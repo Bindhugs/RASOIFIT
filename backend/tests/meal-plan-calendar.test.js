@@ -148,13 +148,15 @@ test("planner renders expandable day cards and includes a mobile-responsive plan
   assert.doesNotMatch(app, /Use only ingredients I have/);
   assert.match(app, /saved ingredients will be prioritized/);
   const plannerPage = app.split("function PlannerPage({ dietaryType, dietaryReady })")[1]?.split("function HistoryPage({ dietaryType, dietaryReady })")[0] || "";
-  assert.match(plannerPage, /planner-nutrient-value/);
+  assert.match(plannerPage, /perPersonNutrition\?\.calories/);
+  assert.match(plannerPage, /planner-meal-meta/);
+  assert.doesNotMatch(plannerPage, /planner-meal-nutrition|planner-nutrient-value/);
   assert.match(plannerPage, /summarizeNutritionRecords\(day\.meals\.map/);
   assert.match(plannerPage, /planner-day-nutrition-summary/);
   assert.match(plannerPage, /dailyNutrition\.coverage\[key\]\.partial/);
   assert.match(plannerPage, /\[\["calories", "Calories", "kcal"\]/);
   assert.match(plannerPage, /\["fibre", "Fibre", "g"\]/);
-  assert.match(plannerPage, /value === null \|\| value === undefined \|\| value === "" \? t\("Unavailable"\)/);
+  assert.match(plannerPage, /perPersonNutrition\?\.calories === null \|\| perPersonNutrition\?\.calories === undefined/);
   assert.match(plannerPage, /day\.estimatedCalories === null \|\| day\.estimatedCalories === undefined \|\| day\.estimatedCalories === ""/);
   assert.match(plannerPage, /meal\.estimatedCost === null \|\| meal\.estimatedCost === undefined \|\| meal\.estimatedCost === ""/);
   assert.doesNotMatch(plannerPage, /Partial estimate|Known subtotal|nutritionCoverage\.partial/);
@@ -178,5 +180,6 @@ test("single-mode history renders four horizontal slot columns and excludes fami
   assert.match(historyPage, /projection\.primaryConsumed/);
   assert.doesNotMatch(historyPage, /api\("\/app\/family"\)/);
   assert.match(styles, /\.history-day-meal-rows \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
-  assert.match(styles, /\.history-day-meal-rows \{ min-width: 760px; \}/);
+  assert.match(styles, /\.history-day-meal-rows \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/);
+  assert.match(styles, /\.history-day-meal-rows \{ grid-template-columns: minmax\(0, 1fr\); \}/);
 });

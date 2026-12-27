@@ -9,6 +9,17 @@ const recipeNutritionCache = new Map();
 const inFlightSearches = new Map();
 const inFlightDetails = new Map();
 
+// Small, reviewed ingredient-to-record crosswalk for names that repeatedly
+// produce several plausible USDA search results. These are record identifiers,
+// never nutrient constants: nutrient values are fetched from FoodData Central
+// and scaled from the recipe's saved gram quantities on every cache miss.
+const PREFERRED_RECIPE_RECORDS = new Map([
+  ["oat", 2346396], // Oats, whole grain, rolled, old fashioned (Foundation)
+  ["rolled oat", 2346396],
+  ["tomato", 2709719], // Tomatoes, raw (Survey / FNDDS)
+  ["spinach", 168462], // Spinach, raw (SR Legacy)
+]);
+
 const NUTRIENTS = {
   calories: { ids: new Set(["1008", "1062", "2047", "2048"]), numbers: new Set(["208", "268", "957", "958"]), unit: "kcal" },
   protein: { ids: new Set(["1003"]), numbers: new Set(["203"]), unit: "g" },
@@ -111,7 +122,17 @@ export async function searchFoodDataCentral(query) {
 }
 
 function normalizedFoodName(value) {
-  return String(value || "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
+  return foodNameTokens(value).join(" ");
+}
+
+function foodNameTokens(value) {
+  return String(value || "").toLocaleLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean).map(token => {
+    if (token === "chilli" || token === "chillies") return "chili";
+    if (token.endsWith("ies") && token.length > 4) return `${token.slice(0, -3)}y`;
+    if (token.endsWith("oes") && token.length > 4) return token.slice(0, -2);
+    if (token.endsWith("s") && !/(ss|us|is)$/.test(token) && token.length > 3) return token.slice(0, -1);
+    return token;
+  });
 }
 
 function confidentIngredientMatch(query, foods) {
@@ -123,7 +144,15 @@ function confidentIngredientMatch(query, foods) {
   // USDA descriptions often append preparation details after a comma. Accept
   // that form only when the leading food name is an exact, unique match.
   const leading = foods.filter(food => normalizedFoodName(food.description.split(",")[0]) === wanted);
-  return leading.length === 1 ? leading[0] : null;
+  if (leading.length === 1) return leading[0];
+  if (leading.length > 1) return null;
+  const wantedTokens = foodNameTokens(query);
+  if (!wantedTokens.length) return null;
+  const equivalent = foods.filter(food => {
+    const available = new Set(foodNameTokens(food.description));
+    return wantedTokens.every(token => available.has(token));
+  });
+  return equivalent.length === 1 ? equivalent[0] : null;
 }
 
 const RECIPE_NUTRIENTS = ["calories", "protein", "carbs", "fats", "fibre", "sugar"];
@@ -140,8 +169,11 @@ export async function estimatePlannerRecipeNutrition(ingredientQuantities) {
 
   const settled = await Promise.allSettled(entries.map(async ([ingredient, grams]) => {
     try {
-      const matches = await searchFoodDataCentral(ingredient);
-      const selected = confidentIngredientMatch(ingredient, matches);
+      const preferredFdcId = PREFERRED_RECIPE_RECORDS.get(normalizedFoodName(ingredient));
+      const matches = preferredFdcId ? [] : await searchFoodDataCentral(ingredient);
+      const selected = preferredFdcId
+        ? { fdcId: preferredFdcId, description: "Reviewed USDA FoodData Central ingredient record", dataType: "FoodData Central" }
+        : confidentIngredientMatch(ingredient, matches);
       if (!selected) return { ingredient, record: null, nutrition: null };
       const detail = await getFoodDataCentralDetails(selected.fdcId);
       const amount = Number(grams);
@@ -159,10 +191,15 @@ export async function estimatePlannerRecipeNutrition(ingredientQuantities) {
     ? result.value
     : { ingredient: entries[index][0], record: null, nutrition: null, lookupError: result.reason });
   const unmatchedIngredients = analyzed.filter(item => !item.record).map(item => item.ingredient);
+  const hasUnmatchedIngredients = analyzed.some(item => !item.record);
   const nutrition = Object.fromEntries(RECIPE_NUTRIENTS.map(key => {
     const values = analyzed.map(item => item.nutrition?.[key]);
     const knownValues = values.filter(value => typeof value === "number" && Number.isFinite(value));
-    return [key, knownValues.length ? round(knownValues.reduce((sum, value) => sum + value, 0)) : null];
+    const subtotal = knownValues.reduce((sum, value) => sum + value, 0);
+    // A zero subtotal from only matched ingredients (often salt) says nothing
+    // about the meal when other ingredients are still unmatched. Keep an
+    // actual measured zero when all ingredients were matched.
+    return [key, knownValues.length && (!hasUnmatchedIngredients || subtotal > 0) ? round(subtotal) : null];
   }));
   const anyKnown = Object.values(nutrition).some(value => value !== null);
   const allComplete = unmatchedIngredients.length === 0 && RECIPE_NUTRIENTS.every(key => analyzed.every(item => typeof item.nutrition?.[key] === "number" && Number.isFinite(item.nutrition[key])));

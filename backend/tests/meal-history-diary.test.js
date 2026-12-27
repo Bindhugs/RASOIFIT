@@ -48,7 +48,7 @@ test("consumption dates use the browser local calendar date instead of the UTC d
 });
 
 test("shared plan status counts the individual servings without duplicating meal cards", () => {
-  const plan = { id: 20, plan_date: "2026-12-26", meal_type: "dinner", target_scope: "shared", serving_count: 3 };
+  const plan = { id: 20, plan_date: "2026-12-26", meal_type: "dinner", target_scope: "shared", serving_count: 3, assigned_family_member_ids: [4, 5] };
   const history = [
     { id: 1, planned_meal_id: 20, meal_type: "dinner", eaten_at: "2026-12-26 18:00:00", family_member_id: null },
     { id: 2, planned_meal_id: 20, meal_type: "dinner", eaten_at: "2026-12-26 18:00:00", family_member_id: 4 },
@@ -57,7 +57,7 @@ test("shared plan status counts the individual servings without duplicating meal
   assert.equal(day.status, "partially_completed");
   assert.equal(day.expectedServings, 3);
   assert.equal(day.completedServings, 2);
-  assert.equal(day.pendingPlans.length, 0);
+  assert.equal(day.pendingPlans.length, 1, "a shared plan remains pending until every assigned member has a linked record");
   assert.equal(day.slots.find(slot => slot.mealType === "dinner").consumed.length, 2);
 });
 
@@ -85,6 +85,37 @@ test("completion remains one meal slot and older recorded rows stay accessible",
   assert.equal(owner.primaryConsumed.meal_name, "Current breakfast");
   assert.equal(owner.additionalConsumed.length, 1);
   assert.equal(owner.additionalConsumed[0].meal_name, "Earlier breakfast");
+});
+
+test("Day 2 breakfast consumption is tied to its exact planned meal ID and undo restores only that meal", () => {
+  const earlierBreakfast = { id: 99, plan_date: "2026-12-28", meal_type: "breakfast", name: "Earlier Breakfast", created_at: "2026-12-27 09:00:00", target_scope: "owner" };
+  const firstBreakfast = { id: 101, plan_date: "2026-12-28", meal_type: "breakfast", name: "Day 1 Breakfast A", created_at: "2026-12-27 10:00:00", target_scope: "owner" };
+  const secondBreakfast = { id: 102, plan_date: "2026-12-29", meal_type: "breakfast", name: "Day 2 Breakfast B", created_at: "2026-12-27 10:00:00", target_scope: "owner" };
+  const dayOneLunch = { id: 103, plan_date: "2026-12-28", meal_type: "lunch", name: "Day 1 Lunch", created_at: "2026-12-27 10:00:00", target_scope: "owner" };
+  const earlierConsumption = { id: 500, planned_meal_id: 99, meal_name: "Earlier Breakfast", meal_type: "breakfast", family_member_id: null, eaten_at: "2026-12-28T12:00:00Z" };
+  const dayTwoBreakfastConsumption = { id: 501, planned_meal_id: 102, meal_name: "Day 2 Breakfast B", meal_type: "breakfast", family_member_id: null, eaten_at: "2026-12-29T12:00:00Z" };
+  const completed = buildMealHistoryDiary({
+    history: [earlierConsumption, dayTwoBreakfastConsumption],
+    savedPlans: [earlierBreakfast, firstBreakfast, secondBreakfast, dayOneLunch],
+    today: new Date("2026-12-27T12:00:00"),
+  });
+  const dayOne = completed.find(day => day.date === "2026-12-28");
+  const dayTwo = completed.find(day => day.date === "2026-12-29");
+  const dayOneBreakfastSlot = getMealHistoryPersonSlot(dayOne.slots.find(slot => slot.mealType === "breakfast"), null);
+  assert.equal(dayOneBreakfastSlot.planned[0].id, 101);
+  assert.equal(dayOneBreakfastSlot.primaryConsumed.id, 500, "an older consumed breakfast does not hide the latest planned breakfast in that slot");
+  assert.equal(getMealHistoryPersonSlot(dayOne.slots.find(slot => slot.mealType === "lunch"), null).planned[0].id, 103);
+  assert.equal(getMealHistoryPersonSlot(dayTwo.slots.find(slot => slot.mealType === "breakfast"), null).primaryConsumed.id, 501);
+  assert.equal(dayTwo.pendingPlans.some(plan => plan.id === 102), false);
+
+  const afterUndo = buildMealHistoryDiary({
+    history: [earlierConsumption],
+    savedPlans: [earlierBreakfast, firstBreakfast, secondBreakfast, dayOneLunch],
+    today: new Date("2026-12-27T12:00:00"),
+  });
+  const dayOneAfterUndo = getMealHistoryPersonSlot(afterUndo.find(day => day.date === "2026-12-28").slots.find(slot => slot.mealType === "breakfast"), null);
+  assert.equal(dayOneAfterUndo.planned[0].id, 101);
+  assert.equal(getMealHistoryPersonSlot(afterUndo.find(day => day.date === "2026-12-29").slots.find(slot => slot.mealType === "breakfast"), null).planned[0].id, 102);
 });
 
 test("completion on a different date retains a completed reference in the original planned slot", () => {
@@ -142,16 +173,19 @@ test("nutrition summaries preserve known subtotals and expose coverage", () => {
   assert.equal(daily.coverage.protein.partial, true);
 });
 
-test("meal history cards keep only diary details and retain family totals and undo controls", () => {
+test("meal history cards keep calories and price without an individual nutrient breakdown", () => {
   const source = readFileSync(new URL("../../src/App.jsx", import.meta.url), "utf8");
   const consumedRenderer = source.split("function renderConsumedMeal(row) {")[1]?.split("function renderPlannedMeal(plan)")[0] || "";
+  const plannedRenderer = source.split("function renderPlannedMeal(plan) {")[1]?.split("return (")[0] || "";
   assert.match(consumedRenderer, /row\.meal_name/);
   assert.match(consumedRenderer, /row\.calories/);
   assert.match(consumedRenderer, /row\.estimated_cost/);
-  assert.match(consumedRenderer, /availableNutrients/);
-  assert.match(consumedRenderer, /row\[key\] !== null && row\[key\] !== undefined && row\[key\] !== ""/);
-  assert.match(consumedRenderer, /row\.calories === null \|\| row\.calories === undefined \|\| row\.calories === ""/);
+  assert.match(consumedRenderer, /t\("Calories unavailable"\)/);
   assert.match(consumedRenderer, /Undo consumption/);
+  assert.doesNotMatch(consumedRenderer, /Protein|Carbohydrates|Fibre|Sugar|nutritionStatus/);
+  assert.match(plannedRenderer, /plan\.name/);
+  assert.match(plannedRenderer, /plan\.estimated_cost/);
+  assert.doesNotMatch(plannedRenderer, /Protein|Carbohydrates|Fibre|Sugar|history-meal-nutrients/);
   assert.doesNotMatch(consumedRenderer, /consumedIngredients|ingredientQuantities|nutritionDetails|portionDescription|USDA FoodData Central/);
   assert.match(source, /diary-summary-footer/);
   assert.match(source, /renderDiaryTotals\("Consumed", consumedSummary\)/);

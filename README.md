@@ -32,7 +32,7 @@ It helps users create personalized diet plans based on their dietary preferences
 - Password-reset email delivery requires SMTP configuration. Without valid SMTP
   environment variables, reset requests return a configuration error and do not
   claim that an email was sent.
-- The food assistant is a local rule-based assistant, not a medical or AI service.
+- Without `ASSISTANT_API_KEY`, the Food Assistant uses its disclosed local rule-based fallback. With credentials, it can call the configured Gemini-compatible AI endpoint; provider access is still subject to key, quota and network availability.
 
 ## Tech Stack
 
@@ -94,6 +94,10 @@ Set `JWT_SECRET` to a long, private random value. The backend also supports:
 | `MAIL_FROM` | Sender address |
 | `FDC_API_KEY` | Backend-only USDA FoodData Central API key for named-food analysis |
 | `FDC_API_URL` | Optional FoodData Central API base URL; defaults to the official API |
+| `ASSISTANT_API_KEY` | Optional backend-only key for external Food Assistant AI; falls back to the existing `VISION_API_KEY` |
+| `ASSISTANT_MODEL` | Optional assistant model name; falls back to `VISION_MODEL`, then `gemini-3.5-flash-lite` |
+| `ASSISTANT_API_URL` | Optional OpenAI-compatible chat endpoint; falls back to `VISION_API_URL`, then Google's Gemini endpoint |
+| `VITE_API_BASE_URL` | Optional frontend API base URL for a separately hosted backend; leave blank to use Vite's `/api` proxy |
 
 For local development, `APP_BASE_URL=http://localhost:5173` is allowed. Production
 password-reset links should use an HTTPS URL. A mail configuration is active only
@@ -127,6 +131,27 @@ Frontend runs at:
 `http://localhost:5173`
 
 Keep both terminals running while using the application.
+
+Each computer that runs the backend needs its own local `.env` file. For USDA
+nutrition, obtain a FoodData Central API key and set `FDC_API_KEY` in that
+backend's `.env`; the key is never sent to the browser. For external Food
+Assistant answers, the existing `VISION_API_KEY`, `VISION_MODEL` and
+`VISION_API_URL` can be reused; alternatively set the assistant-specific
+`ASSISTANT_API_KEY`, `ASSISTANT_MODEL` and `ASSISTANT_API_URL`. These variables are backend-only. If the frontend
+and backend run on different hosts, set `VITE_API_BASE_URL` to the backend's
+public API origin (for example, `https://api.example.com/api`) before building
+the frontend. Do not put USDA, Gemini, assistant, or JWT secrets in a `VITE_*`
+variable or commit them.
+
+On Windows PowerShell, create the environment file with:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Then edit `.env`, restart the backend, and confirm its health endpoint responds
+at `/api/health`. A successful local connection does not guarantee that an
+external USDA or AI provider is reachable from another computer's network.
 
 ## Database
 

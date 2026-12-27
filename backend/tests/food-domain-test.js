@@ -323,6 +323,18 @@ async function runTests() {
       || translate("Nutrition unavailable", "kn") === "Nutrition unavailable"
       || translate("Partial estimate", "ta") === "Partial estimate"
       || translate("earlier consumption records", "hi") === "earlier consumption records"
+      || ["kn", "hi", "ta", "te"].some(language => [
+        "How long would you like your meal plan?",
+        "How long would you like your family meal plan?",
+        "Generate family meal plans",
+        "Add family profiles before generating individual meal plans.",
+        "Personalize Assistant",
+        "Customize Appearance",
+        "Choose an avatar",
+        "Save appearance",
+        "Retry photo analysis",
+        "Daily food diary",
+      ].some(key => translate(key, language) === key))
     ) {
       throw new Error("A regional language is missing translations for key application UI.");
     }

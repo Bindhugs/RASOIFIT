@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { api, clearSession, consumeExpiredSessionFlag, getToken, setSession } from "../../src/services/api.js";
+import { resolveSessionRoute } from "../../src/services/routeAccess.js";
+
+test("public root stays on Home, explicit auth links remain public, and protected routes resolve by session", () => {
+  assert.equal(resolveSessionRoute("home", false), "home");
+  assert.equal(resolveSessionRoute("login", false), "login");
+  assert.equal(resolveSessionRoute("register", false), "register");
+  assert.equal(resolveSessionRoute("dashboard", false), "home");
+  assert.equal(resolveSessionRoute("nutrition", false), "home");
+  assert.equal(resolveSessionRoute("home", true), "dashboard");
+  assert.equal(resolveSessionRoute("dashboard", true), "dashboard");
+});
 
 function makeToken(exp) {
   const payload = btoa(JSON.stringify({ exp })).replace(/=/g, "");

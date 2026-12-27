@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+test("Food Assistant exposes persistent avatar choices with selected state and responsive layout", async () => {
+  const app = await readFile(new URL("../../src/App.jsx", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../src/App.css", import.meta.url), "utf8");
+  const server = await readFile(new URL("../controllers/appController.js", import.meta.url), "utf8");
+  for (const avatar of ["lion", "panda", "bear", "elephant", "tiger", "penguin", "girl", "boy", "web-hero", "masked-hero", "green-hero", "flying-hero"]) assert.ok(app.includes(JSON.stringify(avatar)), `${avatar} avatar missing`);
+  assert.match(app, /className="assistant-avatar-grid"/);
+  assert.match(app, /aria-pressed=\{\(assistantProfile\.avatar \|\| "leaf"\) === id\}/);
+  assert.match(app, /aria-label=\{t\(label\)\}/);
+  assert.doesNotMatch(app, /assistant-avatar-choice[^\n]*<small>\{t\(label\)\}/);
+  assert.match(app, /setAssistantProfile\(current => \(\{ \.\.\.current, avatar: id \}\)\)/);
+  assert.match(app, /const \[avatarPickerOpen, setAvatarPickerOpen\] = useState\(false\)/);
+  assert.match(app, /setAvatarPickerOpen\(false\);/);
+  assert.match(app, /setAvatarPickerOpen\(true\)/);
+  assert.match(app, /assistant-avatar-preview/);
+  assert.match(app, /\{avatarPickerOpen \? <fieldset className="assistant-avatar-picker"/);
+  assert.match(app, /aria-label=\{t\(ASSISTANT_AVATARS\.find/);
+  assert.match(server, /allowedAvatars\.includes\(avatar\)/);
+  assert.match(css, /\.assistant-avatar-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4, 2rem\); gap: \.22rem/s);
+  assert.match(css, /\.assistant-appearance\s*\{[^}]*width:\s*min\(50%, 38rem\)/s, "desktop appearance panel should leave the other half of the page background visible");
+  assert.match(css, /\.assistant-avatar-choice\s*\{[^}]*aspect-ratio:\s*1/s, "avatar options should stay square");
+  assert.match(css, /@media \(max-width: 760px\)[\s\S]*?\.assistant-avatar-grid \{ grid-template-columns: repeat\(3, 2rem\)/);
+  assert.match(css, /@media \(max-width: 480px\)[\s\S]*?\.assistant-avatar-grid \{ grid-template-columns: repeat\(2, 2rem\)/);
+  assert.match(css, /\.assistant-avatar-preview\s*\{[^}]*width: 1\.8rem; height: 1\.8rem/s);
+  assert.match(css, /\.assistant-appearance \.assistant-avatar-change\s*\{[^}]*min-height: 1\.85rem/s);
+  assert.match(app, /<option value="night">\{t\("Night"\)\}<\/option>/);
+});

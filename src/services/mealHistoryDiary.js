@@ -107,13 +107,19 @@ export function getMealHistoryPersonSlot(slot, familyMemberId = null) {
     .filter(item => assignmentKey(item.record?.family_member_id) === personKey)
     .sort((first, second) => String(second.record?.eaten_at || "").localeCompare(String(first.record?.eaten_at || "")));
   const displayPlan = planned.reduce((latest, plan) => !latest || isNewerPlan(plan, latest) ? plan : latest, null);
+  const planHasConsumption = displayPlan && consumed.some(row => Number(row.planned_meal_id) === Number(displayPlan.id));
   return {
     consumed,
-    planned: consumed.length ? [] : displayPlan ? [displayPlan] : [],
+    planned: displayPlan && !planHasConsumption ? [displayPlan] : [],
     completedElsewhere,
     additionalConsumed: consumed.length > 1 ? consumed.slice(0, -1) : [],
     primaryConsumed: consumed.length ? consumed[consumed.length - 1] : null,
   };
+}
+
+function consumedAssignments(plan, recordsByPlan) {
+  const consumedPeople = new Set((recordsByPlan.get(Number(plan.id)) || []).map(row => assignmentKey(row.family_member_id)));
+  return mealAssignments(plan).filter(assignment => consumedPeople.has(assignment));
 }
 
 export function buildMealHistoryDiary({ history = [], savedPlans = [], planDays = [], today = new Date() } = {}) {
@@ -145,20 +151,6 @@ export function buildMealHistoryDiary({ history = [], savedPlans = [], planDays 
     plansByDate.set(key, entries);
   }
   const latestPlans = latestPlansForEachAssignment(plans);
-  const planById = new Map(plans.map(plan => [Number(plan.id), plan]));
-  const consumedSlots = new Set();
-  for (const row of uniqueHistory) {
-    const linkedPlan = row.planned_meal_id === null || row.planned_meal_id === undefined ? null : planById.get(Number(row.planned_meal_id));
-    if (linkedPlan) {
-      const date = linkedPlan.plan_date || "undated";
-      const type = String(linkedPlan.meal_type || row.meal_type || "").toLowerCase();
-      consumedSlots.add(`${date}|${type}|${assignmentKey(row.family_member_id)}`);
-      continue;
-    }
-    const date = localDateKey(row.eaten_at);
-    const type = String(row.meal_type || "").toLowerCase();
-    if (date && type) consumedSlots.add(`${date}|${type}|${assignmentKey(row.family_member_id)}`);
-  }
   const daysByDate = new Map();
   for (const day of days) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day.plan_date || "")) continue;
@@ -170,14 +162,10 @@ export function buildMealHistoryDiary({ history = [], savedPlans = [], planDays 
 
   return sortMealHistoryDates([...dateKeys], today).map(date => {
     const allPlans = latestPlans.filter(plan => (plan.plan_date || "undated") === date);
-    const pendingPlans = allPlans.filter(plan => mealAssignments(plan).some(assignment => !consumedSlots.has(`${date}|${String(plan.meal_type || "").toLowerCase()}|${assignment}`)));
+    const pendingPlans = allPlans.filter(plan => consumedAssignments(plan, recordsByPlan).length < mealAssignments(plan).length);
     const consumed = (recordsByDate.get(date) || []).sort((a, b) => mealOrder(a.meal_type) - mealOrder(b.meal_type) || String(a.eaten_at).localeCompare(String(b.eaten_at)));
     const expected = allPlans.reduce((sum, plan) => sum + expectedServings(plan), 0);
-    const completed = allPlans.reduce((sum, plan) => {
-      const assignmentCount = mealAssignments(plan).filter(assignment => consumedSlots.has(`${date}|${String(plan.meal_type || "").toLowerCase()}|${assignment}`)).length;
-      const recordedServings = (recordsByPlan.get(Number(plan.id)) || []).length;
-      return sum + Math.min(expectedServings(plan), Math.max(assignmentCount, recordedServings));
-    }, 0);
+    const completed = allPlans.reduce((sum, plan) => sum + consumedAssignments(plan, recordsByPlan).length, 0);
     const status = !allPlans.length ? (consumed.length ? "consumption_recorded" : "planned")
       : completed === 0 ? "planned"
         : completed >= expected ? "completed" : "partially_completed";

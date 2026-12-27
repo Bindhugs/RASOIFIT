@@ -17,7 +17,7 @@ test("recovery preserves verified and incomplete data and avoids repeated unavai
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "unavailable", nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION, nutritionCheckedAt: new Date(now - 16 * 60 * 1000).toISOString() }) }, now), true);
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "incomplete", nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION, unmatchedIngredients: ["oats"], nutritionCheckedAt: new Date(now - 16 * 60 * 1000).toISOString() }) }, now), true);
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "incomplete", nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION, unmatchedIngredients: ["oats"], nutritionCheckedAt: new Date(now - 5 * 60 * 1000).toISOString() }) }, now), false);
-  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "unavailable", nutritionMethodVersion: 1, nutritionCheckedAt: new Date(now - 2 * 60 * 1000).toISOString() }) }, now), false);
+  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "unavailable", nutritionMethodVersion: 1, nutritionCheckedAt: new Date(now - 2 * 60 * 1000).toISOString() }) }, now), true);
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "unavailable", nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION, nutritionCheckedAt: new Date(now - 2 * 60 * 1000).toISOString() }) }, now), false);
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ nutritionStatus: "verified", nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION - 1, nutritionCheckedAt: new Date(now - 16 * 60 * 1000).toISOString() }) }, now), true);
   assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify({ calories: 245, protein: 8 }) }, now), true);
@@ -36,8 +36,9 @@ test("failed legacy nutrition recovery preserves positive subtotals and marks un
   assert.equal(safe.nutritionRecords[0].nutrition.protein, 8.5);
   assert.equal(safe.nutritionRecords[0].nutrition.calories, null);
   assert.equal(safe.nutritionStatus, "incomplete");
-  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify(safe) }, now + 10 * 60 * 1000), false);
-  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify(safe) }, now + 16 * 60 * 1000), true);
+  const persistedSafe = { ...safe, nutritionMethodVersion: CURRENT_PLANNER_NUTRITION_VERSION };
+  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify(persistedSafe) }, now + 10 * 60 * 1000), false);
+  assert.equal(shouldRefreshSavedPlanNutrition({ status: "planned", ingredient_quantities: quantities, nutrition: JSON.stringify(persistedSafe) }, now + 16 * 60 * 1000), false);
 });
 
 test("missing quantities and replacement placeholders are not sent for recovery", () => {
